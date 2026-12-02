@@ -1,0 +1,164 @@
+[
+  {
+    "id": "SIN",
+    "asn": "AS13335",
+    "lat": 1.35,
+    "lon": 103.82,
+    "host": "1.1.1.1",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "NRT",
+    "asn": "AS15169",
+    "lat": 35.77,
+    "lon": 140.39,
+    "host": "8.8.8.8",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "ICN",
+    "asn": "AS4766",
+    "lat": 37.46,
+    "lon": 126.44,
+    "host": "168.126.63.1",
+    "port": 53,
+    "probe": "tcp"
+  },
+  {
+    "id": "SYD",
+    "asn": "AS13335",
+    "lat": -33.95,
+    "lon": 151.18,
+    "host": "1.0.0.1",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "BOM",
+    "asn": "AS16509",
+    "lat": 19.09,
+    "lon": 72.87,
+    "host": "ec2.ap-south-1.amazonaws.com",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "DXB",
+    "asn": "AS16509",
+    "lat": 25.25,
+    "lon": 55.36,
+    "host": "ec2.me-central-1.amazonaws.com",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "FRA",
+    "asn": "AS24940",
+    "lat": 50.11,
+    "lon": 8.68,
+    "host": "ec2.eu-central-1.amazonaws.com",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "LHR",
+    "asn": "AS13335",
+    "lat": 51.50,
+    "lon": -0.12,
+    "host": "ec2.eu-west-2.amazonaws.com",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "AMS",
+    "asn": "AS3333",
+    "lat": 52.31,
+    "lon": 4.76,
+    "host": "ripe.net",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "CDG",
+    "asn": "AS16276",
+    "lat": 49.01,
+    "lon": 2.55,
+    "host": "ec2.eu-west-3.amazonaws.com",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "ARN",
+    "asn": "AS16509",
+    "lat": 59.65,
+    "lon": 17.92,
+    "host": "ec2.eu-north-1.amazonaws.com",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "JNB",
+    "asn": "AS16509",
+    "lat": -26.14,
+    "lon": 28.25,
+    "host": "ec2.af-south-1.amazonaws.com",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "JFK",
+    "asn": "AS16509",
+    "lat": 40.64,
+    "lon": -73.78,
+    "host": "ec2.us-east-1.amazonaws.com",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "ORD",
+    "asn": "AS16509",
+    "lat": 41.97,
+    "lon": -87.91,
+    "host": "ec2.us-east-2.amazonaws.com",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "LAX",
+    "asn": "AS16509",
+    "lat": 33.94,
+    "lon": -118.41,
+    "host": "ec2.us-west-1.amazonaws.com",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "SEA",
+    "asn": "AS16509",
+    "lat": 47.45,
+    "lon": -122.31,
+    "host": "ec2.us-west-2.amazonaws.com",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "YYZ",
+    "asn": "AS16509",
+    "lat": 43.68,
+    "lon": -79.62,
+    "host": "ec2.ca-central-1.amazonaws.com",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
+    "id": "GRU",
+    "asn": "AS28573",
+    "lat": -23.55,
+    "lon": -46.63,
+    "host": "ec2.sa-east-1.amazonaws.com",
+    "port": 443,
+    "probe": "tcp"
+  }
+]

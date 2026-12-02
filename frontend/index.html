@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FOLDED SPHERE — v2.0</title>
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body class="theme-dark">
+  <div id="canvas-container"></div>
+  <canvas id="label-canvas"></canvas>
+
+  <!-- Minimalist Swiss Engineering HUD -->
+  <div id="hud-layer">
+    <header class="hud-panel hud-top-left">
+      <div class="hud-title">FOLDED SPHERE</div>
+      <div class="hud-row">
+        <span class="hud-key">EXIT</span>
+        <span class="hud-val" id="hud-exit">--- (---)</span>
+      </div>
+      <div class="hud-row">
+        <span class="hud-key">SOURCE</span>
+        <span class="hud-val" id="hud-source">CONNECTING</span>
+      </div>
+      <div class="hud-row">
+        <span class="hud-key">MODE</span>
+        <span class="hud-val" id="hud-mode">1:LATEX</span>
+      </div>
+    </header>
+
+    <section class="hud-panel hud-bottom-left" aria-label="Protocol log">
+      <div class="hud-section-label">PROTOCOL LOG</div>
+      <ul id="hud-log-list" class="hud-log-list"></ul>
+    </section>
+
+    <footer class="hud-panel hud-bottom-right">
+      <div class="hud-stats">
+        <div class="hud-stat">
+          <span class="hud-key">AVG RTT</span>
+          <span class="hud-val" id="hud-avg-rtt">-- ms</span>
+        </div>
+        <div class="hud-stat">
+          <span class="hud-key">ACTIVE PINCHES</span>
+          <span class="hud-val" id="hud-pinches">0</span>
+        </div>
+        <div class="hud-stat">
+          <span class="hud-key">VOIDS</span>
+          <span class="hud-val" id="hud-voids">0</span>
+        </div>
+      </div>
+      <div class="hud-shortcuts">
+        <span>[1/2/3] MAT</span>
+        <span>[I] THEME</span>
+        <span>[H] HUD</span>
+        <span>[SPACE] FREEZE</span>
+        <span>[N] NEXT</span>
+        <span>[S] PNG</span>
+        <span>[E] STL</span>
+      </div>
+    </footer>
+  </div>
+
+  <div id="freeze-indicator" class="freeze-indicator hidden">FROZEN</div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
