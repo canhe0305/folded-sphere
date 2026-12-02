@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { STLExporter } from './vendor/STLExporter.js';
 import { PhysicsSphere } from './physics_sphere.js';
+import { WebMockProber } from './mock_web.js';
 
 const THEMES = {
   dark: {
@@ -483,6 +484,21 @@ class FoldedSphereApp {
     if (this.btnToggleNodes) {
       this.btnToggleNodes.addEventListener('click', () => this._toggleNodes());
     }
+    document.querySelectorAll('.hud-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.act;
+        if (act === 'm1') this._setMaterialMode(1);
+        else if (act === 'm2') this._setMaterialMode(2);
+        else if (act === 'm3') this._setMaterialMode(3);
+        else if (act === 'm4') this._setMaterialMode(4);
+        else if (act === 'nodes') this._toggleNodes();
+        else if (act === 'next') this._requestNextExit();
+        else if (act === 'theme') this._toggleTheme();
+        else if (act === 'freeze') this._toggleFreeze();
+        else if (act === 'png') this._exportPNG();
+        else if (act === 'stl') this._exportSTL();
+      });
+    });
   }
 
   _resize() {
@@ -526,6 +542,8 @@ class FoldedSphereApp {
   _toggleNodes() {
     this.nodesVisible = !this.nodesVisible;
     document.body.classList.toggle('nodes-hidden', !this.nodesVisible);
+    const btn = document.querySelector('.hud-btn[data-act="nodes"]');
+    if (btn) btn.classList.toggle('active', this.nodesVisible);
     this._pushLog(this.nodesVisible ? 'NODES_PANEL -> VISIBLE' : 'NODES_PANEL -> HIDDEN');
   }
 
@@ -537,6 +555,9 @@ class FoldedSphereApp {
     this.chordsGroup.visible = mode === 3;
     this.earthMesh.visible = mode === 4;
     this.hudMode.textContent = MODE_LABELS[mode];
+    document.querySelectorAll('.hud-btn[data-act^="m"]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.act === `m${mode}`);
+    });
     this._pushLog(`MAT_MODE -> ${MODE_LABELS[mode]}`);
   }
 
@@ -563,10 +584,16 @@ class FoldedSphereApp {
   _toggleFreeze() {
     this.frozen = !this.frozen;
     this.freezeIndicator.classList.toggle('hidden', !this.frozen);
+    const btn = document.querySelector('.hud-btn[data-act="freeze"]');
+    if (btn) btn.classList.toggle('active', this.frozen);
     this._pushLog(this.frozen ? 'PHYSICS -> FROZEN' : 'PHYSICS -> LIVE');
   }
 
   _requestNextExit() {
+    if (this.webMock) {
+      this._handleTelemetryFrame(this.webMock.nextFrame(true));
+      return;
+    }
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ cmd: 'next_exit' }));
       this._pushLog('CMD -> NEXT_EXIT');
@@ -618,10 +645,30 @@ class FoldedSphereApp {
     }
   }
 
+  _startWebMockFallback() {
+    if (this.webMock) return;
+    this.webMock = new WebMockProber();
+    this._pushLog('STATIC HOST -> IN-BROWSER MOCK');
+    this._handleTelemetryFrame(this.webMock.nextFrame(false));
+    this._handleTelemetryFrame(this.webMock.nextFrame(false));
+    this._webMockTimer = setInterval(() => {
+      if (!this.frozen) {
+        this._handleTelemetryFrame(this.webMock.nextFrame(false));
+      }
+    }, 1000);
+  }
+
   _connectWebSocket(useSameOriginFallback = false) {
     const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
     const host = window.location.hostname || 'localhost';
     const isLocal = host === 'localhost' || host === '127.0.0.1';
+
+    // On static hosts (Vercel, GitHub Pages, file://), run in-browser mock immediately
+    if (!isLocal && (host.endsWith('.vercel.app') || host.endsWith('.github.io') || window.location.protocol === 'file:')) {
+      this._startWebMockFallback();
+      return;
+    }
+
     const wsUrl = (!isLocal || useSameOriginFallback)
       ? `${proto}://${window.location.host}/ws`
       : `${proto}://${host}:8765`;
@@ -630,8 +677,16 @@ class FoldedSphereApp {
     this.ws = ws;
     let opened = false;
 
+    const fallbackTimer = setTimeout(() => {
+      if (!opened && !this.webMock) {
+        ws.close();
+        this._startWebMockFallback();
+      }
+    }, 1800);
+
     ws.addEventListener('open', () => {
       opened = true;
+      clearTimeout(fallbackTimer);
       this._pushLog(`WS CONNECTED -> ${wsUrl}`);
     });
 
@@ -645,10 +700,19 @@ class FoldedSphereApp {
     });
 
     ws.addEventListener('close', () => {
+      clearTimeout(fallbackTimer);
+      if (this.webMock) return;
+      if (!opened && !useSameOriginFallback && isLocal) {
+        this._connectWebSocket(true);
+        return;
+      }
+      if (!opened) {
+        this._startWebMockFallback();
+        return;
+      }
       this.hudSource.textContent = 'RECONNECTING';
       this._pushLog('WS CLOSED — RETRY 2S');
-      const nextFallback = !opened && isLocal ? !useSameOriginFallback : useSameOriginFallback;
-      setTimeout(() => this._connectWebSocket(nextFallback), 2000);
+      setTimeout(() => this._connectWebSocket(useSameOriginFallback), 2000);
     });
 
     ws.addEventListener('error', () => {
