@@ -174,11 +174,15 @@ class FoldedSphereApp {
     this.hudVoids = document.getElementById('hud-voids');
     this.hudLogList = document.getElementById('hud-log-list');
     this.freezeIndicator = document.getElementById('freeze-indicator');
+    this.nodesTbody = document.getElementById('nodes-tbody');
+    this.btnToggleNodes = document.getElementById('btn-toggle-nodes');
 
     // App state
     this.themeName = 'dark';
     this.materialMode = 1;
     this.hudVisible = true;
+    this.nodesVisible = true;
+    this.hoveredNodeId = null;
     this.frozen = false;
     this.logs = [];
     this.latestTick = 0;
@@ -416,6 +420,9 @@ class FoldedSphereApp {
   _bindEvents() {
     window.addEventListener('resize', () => this._resize());
     window.addEventListener('keydown', (e) => this._onKeyDown(e));
+    if (this.btnToggleNodes) {
+      this.btnToggleNodes.addEventListener('click', () => this._toggleNodes());
+    }
   }
 
   _resize() {
@@ -440,6 +447,7 @@ class FoldedSphereApp {
     if (key === '1') this._setMaterialMode(1);
     else if (key === '2') this._setMaterialMode(2);
     else if (key === '3') this._setMaterialMode(3);
+    else if (key === 't') this._toggleNodes();
     else if (key === 'i') this._toggleTheme();
     else if (key === 'h') this._toggleHud();
     else if (e.code === 'Space') {
@@ -452,6 +460,12 @@ class FoldedSphereApp {
     } else if (key === 'e') {
       this._exportSTL();
     }
+  }
+
+  _toggleNodes() {
+    this.nodesVisible = !this.nodesVisible;
+    document.body.classList.toggle('nodes-hidden', !this.nodesVisible);
+    this._pushLog(this.nodesVisible ? 'NODES_PANEL -> VISIBLE' : 'NODES_PANEL -> HIDDEN');
   }
 
   _setMaterialMode(mode) {
@@ -592,6 +606,7 @@ class FoldedSphereApp {
     this.hudAvgRtt.textContent = stats.avgRtt !== null ? `${stats.avgRtt.toFixed(1)} ms` : '-- ms';
     this.hudPinches.textContent = String(stats.activePinches);
     this.hudVoids.textContent = String(stats.voidCount);
+    this._renderNodesTable();
 
     if (ex.switched || this.latestTick === 1) {
       this._pushLog(`EXIT SWITCH -> ${ex.id} (${ex.asn})`);
@@ -603,7 +618,28 @@ class FoldedSphereApp {
       this._pushLog(`NODE ${v.id} -> ${v.status} (LOSS 100%)`);
     } else if (stats.topPinches.length > 0 && this.latestTick % 3 === 0) {
       const p = stats.topPinches[0];
-      this._pushLog(`PINCH ${ex.id}<->${p.id} ${p.rtt_ms.toFixed(1)}ms OK`);
+      this._pushLog(`FOLD ${p.id}->${ex.id} ${p.rtt_ms.toFixed(1)}ms (${p.dist_km}km)`);
+    }
+  }
+
+  _renderNodesTable() {
+    if (!this.nodesTbody) return;
+    const list = [...(this.physics.stats.allNodes || [])].sort((a, b) => {
+      if (a.isExit !== b.isExit) return a.isExit ? -1 : 1;
+      return (b.foldStrength || 0) - (a.foldStrength || 0);
+    });
+    this.nodesTbody.innerHTML = '';
+    for (const nd of list) {
+      const tr = document.createElement('tr');
+      if (nd.isExit) tr.className = 'is-exit';
+      else if (nd.isVoid || nd.rtt_ms === null) tr.className = 'is-void';
+
+      const rttTxt = nd.rtt_ms !== null ? `${Math.round(nd.rtt_ms)}ms` : nd.status;
+      const foldTxt = nd.isExit ? 'ANCHOR' : (nd.isVoid ? 'VOID' : `${Math.round((nd.foldStrength || 0) * 100)}%`);
+      tr.innerHTML = `<td>${nd.id}</td><td>${nd.ip}</td><td>${nd.dist_km}k</td><td>${rttTxt}</td><td>${foldTxt}</td>`;
+      tr.addEventListener('mouseenter', () => { this.hoveredNodeId = nd.id; });
+      tr.addEventListener('mouseleave', () => { if (this.hoveredNodeId === nd.id) this.hoveredNodeId = null; });
+      this.nodesTbody.appendChild(tr);
     }
   }
 
@@ -648,6 +684,42 @@ class FoldedSphereApp {
 
     const theme = THEMES[this.themeName];
     const camDir = this.camera.position.clone().normalize();
+    const surfacePos = new THREE.Vector3();
+    const projected = new THREE.Vector3();
+
+    // Draw all 18 deformed surface coordinate anchors (toggleable via T / H)
+    if (this.nodesVisible) {
+      for (const nd of this.physics.stats.allNodes || []) {
+        this.physics.getDeformedPointForUnitVec(nd.vec, surfacePos);
+        const facing = surfacePos.clone().normalize().dot(camDir);
+        if (facing < -0.05 && nd.id !== this.hoveredNodeId) continue;
+
+        projected.copy(surfacePos).project(this.camera);
+        const sx = (projected.x * 0.5 + 0.5) * w;
+        const sy = (-projected.y * 0.5 + 0.5) * h;
+
+        const isHovered = nd.id === this.hoveredNodeId;
+        ctx.save();
+        ctx.strokeStyle = isHovered ? theme.labelText : theme.labelLine;
+        ctx.fillStyle = isHovered ? theme.labelText : theme.labelMuted;
+        ctx.lineWidth = isHovered ? 1.5 : 1;
+
+        if (nd.isExit) {
+          ctx.beginPath(); ctx.arc(sx, sy, 5.5, 0, Math.PI * 2); ctx.stroke();
+        } else if (nd.isVoid) {
+          ctx.beginPath(); ctx.arc(sx, sy, 4.0, 0, Math.PI * 2); ctx.stroke();
+        } else {
+          // Subtle engineering crosshair for each of the 18 endpoints
+          const r = isHovered ? 5 : 3;
+          ctx.beginPath();
+          ctx.moveTo(sx - r, sy); ctx.lineTo(sx + r, sy);
+          ctx.moveTo(sx, sy - r); ctx.lineTo(sx, sy + r);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
     const items = [];
 
     // 1. Active Exit
@@ -656,16 +728,16 @@ class FoldedSphereApp {
       items.push({
         unitVec: ex.vec,
         text: `${ex.id} [EXIT]`,
-        priority: 3,
+        force: true,
       });
     }
 
-    // 2. Top 3 strong pinch nodes
+    // 2. Top 3 strong asymmetrical fold nodes
     for (const p of this.physics.stats.topPinches || []) {
       items.push({
         unitVec: p.vec,
         text: `${p.id} · ${Math.round(p.rtt_ms)}ms`,
-        priority: 2,
+        force: true,
       });
     }
 
@@ -674,22 +746,33 @@ class FoldedSphereApp {
       items.push({
         unitVec: v.vec,
         text: `${v.id} · VOID`,
-        priority: 2,
+        force: false,
       });
+    }
+
+    // 4. Hovered node from 18-node IP table
+    if (this.hoveredNodeId) {
+      const hNode = (this.physics.stats.allNodes || []).find((n) => n.id === this.hoveredNodeId);
+      if (hNode && !items.some((it) => it.text.startsWith(hNode.id + ' '))) {
+        items.push({
+          unitVec: hNode.vec,
+          text: `${hNode.id} · ${hNode.ip}`,
+          force: true,
+        });
+      }
     }
 
     ctx.font = '10.5px "JetBrains Mono", "IBM Plex Mono", Menlo, Consolas, monospace';
     ctx.textBaseline = 'middle';
-
-    const surfacePos = new THREE.Vector3();
-    const projected = new THREE.Vector3();
     const placedBoxes = [];
 
     for (const item of items) {
-      // Only label nodes on the camera-facing hemisphere
-      if (item.unitVec.dot(camDir) < 0.08) continue;
-
       this.physics.getDeformedPointForUnitVec(item.unitVec, surfacePos);
+      // Use deformed surface direction so dragged nodes arriving near exit stay labeled!
+      const deformedDir = surfacePos.clone().normalize();
+      if (!item.force && deformedDir.dot(camDir) < 0.05) continue;
+      if (item.force && deformedDir.dot(camDir) < -0.15) continue;
+
       projected.copy(surfacePos).project(this.camera);
 
       const sx = (projected.x * 0.5 + 0.5) * w;

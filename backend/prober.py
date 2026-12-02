@@ -90,12 +90,14 @@ class MockProber(BaseProber):
             key=lambda n: haversine_km(ex["lat"], ex["lon"], n["lat"], n["lon"]),
         )
 
-        # Pick 2 nearby + 1 mid/far trans-interior peering shortcut for dramatic folding
-        near_pool = by_dist[:4]
-        mid_far_pool = by_dist[4:12]
-        chosen_low = self.rng.sample(near_pool, k=min(2, len(near_pool)))
-        if mid_far_pool:
-            chosen_low.append(self.rng.choice(mid_far_pool))
+        # Pick 1 regional + 2 genuinely long-distance trans-oceanic fast links (e.g., YYZ <-> LHR)
+        near_pool = by_dist[:3]
+        far_pool = by_dist[5:14]
+        chosen_low = []
+        if near_pool:
+            chosen_low.append(self.rng.choice(near_pool))
+        if far_pool:
+            chosen_low.extend(self.rng.sample(far_pool, k=min(2, len(far_pool))))
         self.low_latency_ids = {n["id"] for n in chosen_low}
 
         remaining = [n for n in others if n["id"] not in self.low_latency_ids]
@@ -131,6 +133,9 @@ class MockProber(BaseProber):
 
         for node in self.nodes:
             nid = node["id"]
+            ip_str = node.get("ip", node.get("host", "0.0.0.0"))
+            dist_km = round(haversine_km(ex["lat"], ex["lon"], node["lat"], node["lon"]))
+
             if nid == ex["id"]:
                 rtt = round(self.rng.uniform(3.2, 8.8), 1)
                 prev = self.prev_rtt.get(nid)
@@ -139,8 +144,10 @@ class MockProber(BaseProber):
                 node_results.append({
                     "id": nid,
                     "asn": node["asn"],
+                    "ip": ip_str,
                     "lat": node["lat"],
                     "lon": node["lon"],
+                    "dist_km": 0,
                     "rtt_ms": rtt,
                     "delta_ms": delta,
                     "loss_pct": 0.0,
@@ -157,8 +164,10 @@ class MockProber(BaseProber):
                     node_results.append({
                         "id": nid,
                         "asn": node["asn"],
+                        "ip": ip_str,
                         "lat": node["lat"],
                         "lon": node["lon"],
+                        "dist_km": dist_km,
                         "rtt_ms": None,
                         "delta_ms": None,
                         "loss_pct": 100.0,
@@ -166,15 +175,13 @@ class MockProber(BaseProber):
                     })
                     continue
 
-            dist_km = haversine_km(ex["lat"], ex["lon"], node["lat"], node["lon"])
             if nid in self.low_latency_ids:
-                base = self.rng.uniform(14.0, 41.0)
-                jitter = self.rng.uniform(-2.2, 2.2)
+                base = self.rng.uniform(14.0, 39.0)
+                jitter = self.rng.uniform(-2.0, 2.0)
             elif nid in self.high_latency_ids:
                 base = self.rng.uniform(285.0, 365.0)
                 jitter = self.rng.uniform(-14.0, 18.0)
             else:
-                # Fiber speed ~ 200 km/ms round trip -> ~0.013 ms/km + routing overhead
                 base = 48.0 + dist_km * 0.0135
                 base = max(55.0, min(255.0, base))
                 jitter = self.rng.uniform(-6.5, 8.5)
@@ -190,8 +197,10 @@ class MockProber(BaseProber):
             node_results.append({
                 "id": nid,
                 "asn": node["asn"],
+                "ip": ip_str,
                 "lat": node["lat"],
                 "lon": node["lon"],
+                "dist_km": dist_km,
                 "rtt_ms": rtt,
                 "delta_ms": delta,
                 "loss_pct": loss_pct,
@@ -273,6 +282,8 @@ class LiveSingleProber(BaseProber):
         host = node["host"]
         port = int(node.get("port", 443))
         nid = node["id"]
+        resolved_ip = node.get("ip", host)
+        dist_km = round(haversine_km(self.active_exit["lat"], self.active_exit["lon"], node["lat"], node["lon"]))
         t0 = time.perf_counter()
         try:
             if node.get("probe") == "http":
@@ -285,6 +296,9 @@ class LiveSingleProber(BaseProber):
                     asyncio.open_connection(host, port),
                     timeout=self.timeout_sec,
                 )
+                peer = writer.get_extra_info("peername")
+                if peer and isinstance(peer, tuple) and peer[0]:
+                    resolved_ip = str(peer[0])
                 writer.close()
                 try:
                     await writer.wait_closed()
@@ -299,8 +313,10 @@ class LiveSingleProber(BaseProber):
             return {
                 "id": nid,
                 "asn": node["asn"],
+                "ip": resolved_ip,
                 "lat": node["lat"],
                 "lon": node["lon"],
+                "dist_km": dist_km,
                 "rtt_ms": rtt,
                 "delta_ms": delta,
                 "loss_pct": 0.0,
@@ -311,8 +327,10 @@ class LiveSingleProber(BaseProber):
             return {
                 "id": nid,
                 "asn": node["asn"],
+                "ip": resolved_ip,
                 "lat": node["lat"],
                 "lon": node["lon"],
+                "dist_km": dist_km,
                 "rtt_ms": None,
                 "delta_ms": None,
                 "loss_pct": 100.0,
@@ -323,8 +341,10 @@ class LiveSingleProber(BaseProber):
             return {
                 "id": nid,
                 "asn": node["asn"],
+                "ip": resolved_ip,
                 "lat": node["lat"],
                 "lon": node["lon"],
+                "dist_km": dist_km,
                 "rtt_ms": None,
                 "delta_ms": None,
                 "loss_pct": 100.0,

@@ -5,6 +5,7 @@
     "lat": 1.35,
     "lon": 103.82,
     "host": "1.1.1.1",
+    "ip": "1.1.1.1",
     "port": 443,
     "probe": "tcp"
   },
@@ -14,6 +15,7 @@
     "lat": 35.77,
     "lon": 140.39,
     "host": "8.8.8.8",
+    "ip": "8.8.8.8",
     "port": 443,
     "probe": "tcp"
   },
@@ -23,6 +25,7 @@
     "lat": 37.46,
     "lon": 126.44,
     "host": "168.126.63.1",
+    "ip": "168.126.63.1",
     "port": 53,
     "probe": "tcp"
   },
@@ -32,6 +35,7 @@
     "lat": -33.95,
     "lon": 151.18,
     "host": "1.0.0.1",
+    "ip": "1.0.0.1",
     "port": 443,
     "probe": "tcp"
   },
@@ -41,6 +45,7 @@
     "lat": 19.09,
     "lon": 72.87,
     "host": "ec2.ap-south-1.amazonaws.com",
+    "ip": "13.126.0.252",
     "port": 443,
     "probe": "tcp"
   },
@@ -50,6 +55,7 @@
     "lat": 25.25,
     "lon": 55.36,
     "host": "ec2.me-central-1.amazonaws.com",
+    "ip": "3.28.0.252",
     "port": 443,
     "probe": "tcp"
   },
@@ -59,6 +65,7 @@
     "lat": 50.11,
     "lon": 8.68,
     "host": "ec2.eu-central-1.amazonaws.com",
+    "ip": "35.158.136.120",
     "port": 443,
     "probe": "tcp"
   },
@@ -68,6 +75,7 @@
     "lat": 51.50,
     "lon": -0.12,
     "host": "ec2.eu-west-2.amazonaws.com",
+    "ip": "35.176.0.252",
     "port": 443,
     "probe": "tcp"
   },
@@ -77,6 +85,7 @@
     "lat": 52.31,
     "lon": 4.76,
     "host": "ripe.net",
+    "ip": "193.0.6.139",
     "port": 443,
     "probe": "tcp"
   },
@@ -86,6 +95,7 @@
     "lat": 49.01,
     "lon": 2.55,
     "host": "ec2.eu-west-3.amazonaws.com",
+    "ip": "35.180.0.252",
     "port": 443,
     "probe": "tcp"
   },
@@ -95,6 +105,7 @@
     "lat": 59.65,
     "lon": 17.92,
     "host": "ec2.eu-north-1.amazonaws.com",
+    "ip": "13.48.0.252",
     "port": 443,
     "probe": "tcp"
   },
@@ -104,6 +115,7 @@
     "lat": -26.14,
     "lon": 28.25,
     "host": "ec2.af-south-1.amazonaws.com",
+    "ip": "13.244.0.252",
     "port": 443,
     "probe": "tcp"
   },
@@ -113,6 +125,7 @@
     "lat": 40.64,
     "lon": -73.78,
     "host": "ec2.us-east-1.amazonaws.com",
+    "ip": "54.239.28.85",
     "port": 443,
     "probe": "tcp"
   },
@@ -122,6 +135,7 @@
     "lat": 41.97,
     "lon": -87.91,
     "host": "ec2.us-east-2.amazonaws.com",
+    "ip": "52.14.0.252",
     "port": 443,
     "probe": "tcp"
   },
@@ -131,6 +145,7 @@
     "lat": 33.94,
     "lon": -118.41,
     "host": "ec2.us-west-1.amazonaws.com",
+    "ip": "54.176.0.252",
     "port": 443,
     "probe": "tcp"
   },
@@ -140,6 +155,7 @@
     "lat": 47.45,
     "lon": -122.31,
     "host": "ec2.us-west-2.amazonaws.com",
+    "ip": "54.240.253.128",
     "port": 443,
     "probe": "tcp"
   },
@@ -149,6 +165,7 @@
     "lat": 43.68,
     "lon": -79.62,
     "host": "ec2.ca-central-1.amazonaws.com",
+    "ip": "35.182.0.252",
     "port": 443,
     "probe": "tcp"
   },
@@ -158,6 +175,7 @@
     "lat": -23.55,
     "lon": -46.63,
     "host": "ec2.sa-east-1.amazonaws.com",
+    "ip": "54.233.0.252",
     "port": 443,
     "probe": "tcp"
   }
