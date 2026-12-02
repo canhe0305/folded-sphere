@@ -344,7 +344,7 @@ class FoldedSphereApp {
 
     // Mode 4: Unlit Natural Physical Earth (equirectangular texture mapped per-fragment from rest aUnitDir)
     const earthTex = new THREE.TextureLoader().load('./assets/earth_natural.jpg');
-    earthTex.colorSpace = THREE.SRGBColorSpace;
+    earthTex.colorSpace = THREE.NoColorSpace;
     earthTex.wrapS = THREE.RepeatWrapping;
     earthTex.wrapT = THREE.ClampToEdgeWrapping;
     earthTex.minFilter = THREE.LinearFilter;
@@ -911,10 +911,12 @@ class FoldedSphereApp {
       const boxW = textW + 12;
       const boxH = 19;
 
-      // Avoid overlapping labels
-      for (const prev of placedBoxes) {
-        if (Math.abs(lx - prev.x) < (boxW + prev.w) * 0.5 + 6 && Math.abs(ly - prev.y) < boxH + 4) {
-          ly += ly >= prev.y ? boxH + 6 : -(boxH + 6);
+      // Avoid overlapping labels (3 passes)
+      for (let pass = 0; pass < 3; pass++) {
+        for (const prev of placedBoxes) {
+          if (Math.abs(lx - prev.x) < (boxW + prev.w) * 0.5 + 5 && Math.abs(ly - prev.y) < boxH + 3) {
+            ly += ly >= prev.y ? boxH + 5 : -(boxH + 5);
+          }
         }
       }
 
