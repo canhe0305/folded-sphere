@@ -414,6 +414,7 @@ export class PhysicsSphere {
       radialDelta += oceanRepel * emptyFactor;
 
       // 3. ALL Slow (>= 120 ms) & Disconnected Nodes: push clearly outward & away as prominent peaks
+      let pushRadAccum = 0.0;
       for (let i = 0; i < numPushes; i++) {
         const ps = pushes[i];
         const pv = ps.vec;
@@ -421,12 +422,13 @@ export class PhysicsSphere {
         if (dotP > 0.35) {
           const thetaP = Math.acos(Math.min(1, dotP));
           const gP = Math.exp(-(thetaP * thetaP) * inv2SigPush2);
-          radialDelta += ps.radialPush * gP;
+          pushRadAccum += ps.radialPush * gP;
           tx += ps.tangentPush * gP * ps.awayX;
           ty += ps.tangentPush * gP * ps.awayY;
           tz += ps.tangentPush * gP * ps.awayZ;
         }
       }
+      radialDelta += 0.44 * Math.tanh(pushRadAccum / 0.44);
 
       // 4. Jitter micro-tremor
       for (let i = 0; i < numJitters; i++) {

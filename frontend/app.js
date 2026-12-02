@@ -227,7 +227,7 @@ class FoldedSphereApp {
       0.1,
       50
     );
-    this.camera.position.set(0, 0.42, 3.95);
+    this.camera.position.set(0, 0.45, 4.35);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
