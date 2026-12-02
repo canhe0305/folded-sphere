@@ -89,16 +89,16 @@ export class PhysicsSphere {
     // detail = 31 => (31+1)^2 * 20 = 20,480 triangles and 10,242 welded vertices.
     this.detail = options.detail ?? 31;
 
-    // Tunable tactile parameters (Adaptive Median Pivot + Crisp Non-Stacking Bump Field)
-    this.alphaPull = options.alphaPull ?? 0.94;
-    this.sigmaPull = options.sigmaPull ?? 0.31;
-    this.sigmaPush = options.sigmaPush ?? 0.21;
-    this.sigmaPresence = options.sigmaPresence ?? 0.34;
-    this.oceanRepel = options.oceanRepel ?? 0.13;
+    // Tunable tactile parameters (Uncapped Adaptive Median Pivot + Crisp Bump Field)
+    this.alphaPull = options.alphaPull ?? 0.92;
+    this.sigmaPull = options.sigmaPull ?? 0.28;
+    this.sigmaPush = options.sigmaPush ?? 0.15;
+    this.sigmaPresence = options.sigmaPresence ?? 0.32;
+    this.oceanRepel = options.oceanRepel ?? 0.08;
     this.sigmaWrinkle = this.sigmaPull * 0.42;
     this.springK = options.springK ?? 32.0;
     this.dampingC = options.dampingC ?? 6.6;
-    this.volumeCompGain = options.volumeCompGain ?? 0.12;
+    this.volumeCompGain = options.volumeCompGain ?? 0.10;
 
     this.geometry = createWeldedIcosahedron(this.radius, this.detail);
     this.vertexCount = this.geometry.attributes.position.count;
@@ -190,11 +190,12 @@ export class PhysicsSphere {
     }
     remoteRtts.sort((a, b) => a - b);
     const minRtt = remoteRtts.length > 0 ? remoteRtts[0] : 20.0;
-    const maxRtt = remoteRtts.length > 0 ? remoteRtts[remoteRtts.length - 1] : 300.0;
+    const p85Rtt = remoteRtts.length > 0 ? remoteRtts[Math.floor((remoteRtts.length - 1) * 0.85)] : 300.0;
     const medianRtt = remoteRtts.length > 0 ? remoteRtts[Math.floor(remoteRtts.length * 0.48)] : 120.0;
-    const pivotRtt = THREE.MathUtils.clamp(medianRtt, 65.0, 240.0);
-    const pullSpan = Math.max(30.0, pivotRtt - minRtt);
-    const pushSpan = Math.max(45.0, maxRtt - pivotRtt);
+    // Never cap pivotRtt at 240ms: high-baseline VPN tunnels (280-400ms) must still pull their fastest nodes!
+    const pivotRtt = Math.max(50.0, medianRtt);
+    const pullSpan = Math.max(20.0, pivotRtt - minRtt);
+    const pushSpan = Math.max(30.0, p85Rtt - pivotRtt);
 
     const pullNodes = [];
     const pushNodes = [];

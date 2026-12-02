@@ -198,7 +198,7 @@ class FoldedSphereApp {
       0.1,
       50
     );
-    this.camera.position.set(0, 0.45, 4.35);
+    this.camera.position.set(0, 0.52, 5.2);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -439,8 +439,8 @@ class FoldedSphereApp {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
     this.controls.enablePan = false;
-    this.controls.minDistance = 1.9;
-    this.controls.maxDistance = 6.0;
+    this.controls.minDistance = 2.0;
+    this.controls.maxDistance = 8.5;
 
     this.controls.addEventListener('start', () => {
       this.isUserDragging = true;
