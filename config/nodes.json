@@ -10,6 +10,16 @@
     "probe": "tcp"
   },
   {
+    "id": "HKG",
+    "asn": "AS16509",
+    "lat": 22.31,
+    "lon": 114.17,
+    "host": "ec2.ap-east-1.amazonaws.com",
+    "ip": "18.162.0.252",
+    "port": 443,
+    "probe": "tcp"
+  },
+  {
     "id": "NRT",
     "asn": "AS15169",
     "lat": 35.77,

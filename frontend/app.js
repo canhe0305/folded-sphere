@@ -45,7 +45,14 @@ const MODE_LABELS = {
   1: '1:LATEX',
   2: '2:WIRE',
   3: '3:CHORDS',
+  4: '4:EARTH',
 };
+
+function formatLatLon(lat, lon) {
+  const ns = lat >= 0 ? 'N' : 'S';
+  const ew = lon >= 0 ? 'E' : 'W';
+  return `${Math.abs(lat).toFixed(2)}${ns} ${Math.abs(lon).toFixed(2)}${ew}`;
+}
 
 /**
  * Injects void perforation (vVoidMask > 0.58 => discard), dark hollow interior backface,
@@ -167,6 +174,7 @@ class FoldedSphereApp {
 
     // HUD elements
     this.hudExit = document.getElementById('hud-exit');
+    this.hudCoord = document.getElementById('hud-coord');
     this.hudSource = document.getElementById('hud-source');
     this.hudMode = document.getElementById('hud-mode');
     this.hudAvgRtt = document.getElementById('hud-avg-rtt');
@@ -179,7 +187,7 @@ class FoldedSphereApp {
 
     // App state
     this.themeName = 'dark';
-    this.materialMode = 1;
+    this.materialMode = 4;
     this.hudVisible = true;
     this.nodesVisible = true;
     this.hoveredNodeId = null;
@@ -290,6 +298,7 @@ class FoldedSphereApp {
     this.latexMesh.castShadow = true;
     this.latexMesh.receiveShadow = true;
     this.latexMesh.customDepthMaterial = this.customDepthMaterial;
+    this.latexMesh.visible = false;
     this.scene.add(this.latexMesh);
 
     // Mode 2: High-Density Monochrome Wireframe + Inset Opaque Occluder Core
@@ -331,6 +340,57 @@ class FoldedSphereApp {
     this.membraneMesh = new THREE.Mesh(this.physics.geometry, this.membraneMaterial);
     this.membraneMesh.visible = false;
     this.scene.add(this.membraneMesh);
+
+    // Mode 4: Unlit Natural Physical Earth (equirectangular texture mapped per-fragment from rest aUnitDir)
+    const earthTex = new THREE.TextureLoader().load('./assets/earth_natural.jpg');
+    earthTex.colorSpace = THREE.SRGBColorSpace;
+    earthTex.wrapS = THREE.RepeatWrapping;
+    earthTex.wrapT = THREE.ClampToEdgeWrapping;
+    earthTex.minFilter = THREE.LinearFilter;
+    earthTex.magFilter = THREE.LinearFilter;
+    earthTex.generateMipmaps = false;
+
+    this.earthMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uEarthMap: { value: earthTex },
+        uInnerColor: this.shaderUniforms.uInnerColor,
+      },
+      vertexShader: `
+        attribute vec3 aUnitDir;
+        attribute float aVoidMask;
+        varying vec3 vUnitDir;
+        varying float vVoidMask;
+        void main() {
+          vUnitDir = aUnitDir;
+          vVoidMask = aVoidMask;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uEarthMap;
+        uniform vec3 uInnerColor;
+        varying vec3 vUnitDir;
+        varying float vVoidMask;
+        void main() {
+          if (vVoidMask > 0.58) discard;
+          if (!gl_FrontFacing) {
+            gl_FragColor = vec4(uInnerColor, 1.0);
+            return;
+          }
+          vec3 u = normalize(vUnitDir);
+          float lat = asin(clamp(u.y, -1.0, 1.0));
+          float lon = atan(-u.z, u.x);
+          vec2 uv = vec2(lon / 6.28318530718 + 0.5, lat / 3.14159265359 + 0.5);
+          vec3 tex = texture2D(uEarthMap, uv).rgb;
+          float rimDark = smoothstep(0.35, 0.58, vVoidMask) * 0.35;
+          gl_FragColor = vec4(tex * (1.0 - rimDark), 1.0);
+        }
+      `,
+      side: THREE.DoubleSide,
+    });
+    this.earthMesh = new THREE.Mesh(this.physics.geometry, this.earthMaterial);
+    this.earthMesh.visible = true;
+    this.scene.add(this.earthMesh);
   }
 
   _initChords() {
@@ -447,6 +507,7 @@ class FoldedSphereApp {
     if (key === '1') this._setMaterialMode(1);
     else if (key === '2') this._setMaterialMode(2);
     else if (key === '3') this._setMaterialMode(3);
+    else if (key === '4') this._setMaterialMode(4);
     else if (key === 't') this._toggleNodes();
     else if (key === 'i') this._toggleTheme();
     else if (key === 'h') this._toggleHud();
@@ -474,6 +535,7 @@ class FoldedSphereApp {
     this.wireGroup.visible = mode === 2;
     this.membraneMesh.visible = mode === 3;
     this.chordsGroup.visible = mode === 3;
+    this.earthMesh.visible = mode === 4;
     this.hudMode.textContent = MODE_LABELS[mode];
     this._pushLog(`MAT_MODE -> ${MODE_LABELS[mode]}`);
   }
@@ -600,6 +662,7 @@ class FoldedSphereApp {
 
     const ex = frame.active_exit;
     this.hudExit.textContent = `${ex.id} (${ex.asn})`;
+    if (this.hudCoord) this.hudCoord.textContent = formatLatLon(ex.lat, ex.lon);
     this.hudSource.textContent = String(frame.mode || 'MOCK').toUpperCase();
 
     const stats = this.physics.stats;
@@ -721,10 +784,12 @@ class FoldedSphereApp {
     }
 
     const items = [];
+    const seen = new Set();
 
-    // 1. Active Exit
+    // 1. Active Exit (highest priority)
     const ex = this.physics.activeExit;
     if (ex && ex.vec) {
+      seen.add(ex.id);
       items.push({
         unitVec: ex.vec,
         text: `${ex.id} [EXIT]`,
@@ -732,34 +797,24 @@ class FoldedSphereApp {
       });
     }
 
-    // 2. Top 3 strong asymmetrical fold nodes
-    for (const p of this.physics.stats.topPinches || []) {
-      items.push({
-        unitVec: p.vec,
-        text: `${p.id} · ${Math.round(p.rtt_ms)}ms`,
-        force: true,
-      });
-    }
-
-    // 3. Active UNREACHABLE/TIMEOUT void nodes
-    for (const v of this.physics.stats.activeVoids || []) {
-      items.push({
-        unitVec: v.vec,
-        text: `${v.id} · VOID`,
-        force: false,
-      });
-    }
-
-    // 4. Hovered node from 18-node IP table
-    if (this.hoveredNodeId) {
-      const hNode = (this.physics.stats.allNodes || []).find((n) => n.id === this.hoveredNodeId);
-      if (hNode && !items.some((it) => it.text.startsWith(hNode.id + ' '))) {
-        items.push({
-          unitVec: hNode.vec,
-          text: `${hNode.id} · ${hNode.ip}`,
-          force: true,
-        });
+    // 2. All endpoints (sorted by fold strength so strongest folds claim space first)
+    const sortedAll = [...(this.physics.stats.allNodes || [])].sort((a, b) => (b.foldStrength || 0) - (a.foldStrength || 0));
+    for (const nd of sortedAll) {
+      if (seen.has(nd.id)) continue;
+      seen.add(nd.id);
+      let label;
+      if (nd.id === this.hoveredNodeId) {
+        label = `${nd.id} · ${nd.ip}`;
+      } else if (nd.isVoid || nd.rtt_ms === null) {
+        label = `${nd.id} · VOID`;
+      } else {
+        label = `${nd.id} · ${Math.round(nd.rtt_ms)}ms`;
       }
+      items.push({
+        unitVec: nd.vec,
+        text: label,
+        force: nd.id === this.hoveredNodeId || (nd.foldStrength || 0) > 0.25,
+      });
     }
 
     ctx.font = '10.5px "JetBrains Mono", "IBM Plex Mono", Menlo, Consolas, monospace';

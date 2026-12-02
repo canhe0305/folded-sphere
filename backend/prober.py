@@ -54,14 +54,15 @@ class MockProber(BaseProber):
     """Generates realistic intercontinental RTTs, low-latency pinches, high-RTT bulges, and void cycles."""
 
     MOCK_EXITS = [
-        {"id": "ORIGIN", "asn": "AS00000", "lat": 31.23, "lon": 121.47},
+        {"id": "LHR", "asn": "AS13335", "lat": 51.50, "lon": -0.12},
+        {"id": "HKG", "asn": "AS16509", "lat": 22.31, "lon": 114.17},
         {"id": "SIN", "asn": "AS13335", "lat": 1.35, "lon": 103.82},
+        {"id": "NRT", "asn": "AS15169", "lat": 35.77, "lon": 140.39},
         {"id": "FRA", "asn": "AS24940", "lat": 50.11, "lon": 8.68},
         {"id": "JFK", "asn": "AS16509", "lat": 40.64, "lon": -73.78},
-        {"id": "NRT", "asn": "AS15169", "lat": 35.77, "lon": 140.39},
         {"id": "SYD", "asn": "AS13335", "lat": -33.95, "lon": 151.18},
-        {"id": "LHR", "asn": "AS13335", "lat": 51.50, "lon": -0.12},
         {"id": "LAX", "asn": "AS16509", "lat": 33.94, "lon": -118.41},
+        {"id": "ORIGIN", "asn": "AS00000", "lat": 31.23, "lon": 121.47},
     ]
 
     def __init__(self, nodes: list[dict[str, Any]], seed: Optional[int] = None) -> None:
