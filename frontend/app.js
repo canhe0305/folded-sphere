@@ -732,20 +732,20 @@ class FoldedSphereApp {
     const stats = this.physics.stats;
     this.hudAvgRtt.textContent = stats.avgRtt !== null ? `${stats.avgRtt.toFixed(1)} ms` : '-- ms';
     this.hudPinches.textContent = String(stats.activePinches);
-    this.hudVoids.textContent = String(stats.voidCount);
+    this.hudVoids.textContent = String(stats.repelledCount ?? 0);
     this._renderNodesTable();
 
+    const disconnected = (stats.allNodes || []).filter((n) => n.isDisconnected);
     if (ex.switched || this.latestTick === 1) {
-      this._pushLog(`EXIT SWITCH -> ${ex.id} (${ex.asn})`);
-      // Gently bias camera toward the new active_exit hemisphere
+      this._pushLog(`ANCHOR EXIT -> ${ex.id} (${formatLatLon(ex.lat, ex.lon)})`);
       this.desiredCameraDir = this.physics.activeExit.vec.clone().normalize();
       this.cameraBiasTimer = 2.6;
-    } else if (stats.activeVoids.length > 0 && this.latestTick % 4 === 0) {
-      const v = stats.activeVoids[0];
-      this._pushLog(`NODE ${v.id} -> ${v.status} (LOSS 100%)`);
+    } else if (disconnected.length > 0 && this.latestTick % 4 === 0) {
+      const d = disconnected[0];
+      this._pushLog(`REPEL ${d.id} -> ${d.status} (+100% PUSH)`);
     } else if (stats.topPinches.length > 0 && this.latestTick % 3 === 0) {
       const p = stats.topPinches[0];
-      this._pushLog(`FOLD ${p.id}->${ex.id} ${p.rtt_ms.toFixed(1)}ms (${p.dist_km}km)`);
+      this._pushLog(`PULL ${p.id}->${ex.id} ${p.rtt_ms.toFixed(1)}ms (${p.dist_km}km)`);
     }
   }
 
@@ -759,11 +759,16 @@ class FoldedSphereApp {
     for (const nd of list) {
       const tr = document.createElement('tr');
       if (nd.isExit) tr.className = 'is-exit';
-      else if (nd.isVoid || nd.rtt_ms === null) tr.className = 'is-void';
+      else if (nd.isDisconnected || nd.rtt_ms === null) tr.className = 'is-void';
 
       const rttTxt = nd.rtt_ms !== null ? `${Math.round(nd.rtt_ms)}ms` : nd.status;
-      const foldTxt = nd.isExit ? 'ANCHOR' : (nd.isVoid ? 'VOID' : `${Math.round((nd.foldStrength || 0) * 100)}%`);
-      tr.innerHTML = `<td>${nd.id}</td><td>${nd.ip}</td><td>${nd.dist_km}k</td><td>${rttTxt}</td><td>${foldTxt}</td>`;
+      let dispTxt;
+      if (nd.isExit) dispTxt = 'ANCHOR';
+      else if (nd.isDisconnected) dispTxt = 'PUSH +100%';
+      else if (nd.foldStrength >= 0) dispTxt = `PULL ${Math.round(nd.foldStrength * 100)}%`;
+      else dispTxt = `PUSH +${Math.round(Math.abs(nd.foldStrength) * 100)}%`;
+
+      tr.innerHTML = `<td>${nd.id}</td><td>${nd.ip}</td><td>${nd.dist_km}k</td><td>${rttTxt}</td><td>${dispTxt}</td>`;
       tr.addEventListener('mouseenter', () => { this.hoveredNodeId = nd.id; });
       tr.addEventListener('mouseleave', () => { if (this.hoveredNodeId === nd.id) this.hoveredNodeId = null; });
       this.nodesTbody.appendChild(tr);
@@ -779,16 +784,13 @@ class FoldedSphereApp {
     if (!this.isUserDragging && this.desiredCameraDir && this.cameraBiasTimer > 0 && idleMs > 2500) {
       this.cameraBiasTimer -= dt;
       const targetPos = this.desiredCameraDir.clone().multiplyScalar(dist);
-      // Keep slight elevation so poles remain sculptural
       targetPos.y = THREE.MathUtils.clamp(targetPos.y, -dist * 0.55, dist * 0.55);
       targetPos.setLength(dist);
       this.camera.position.lerp(targetPos, Math.min(1.0, dt * 1.6));
-      // Keep camera on constant-radius orbital arc instead of cutting inward
       if (this.camera.position.lengthSq() > 1e-4) {
         this.camera.position.setLength(dist);
       }
     } else if (!this.isUserDragging && idleMs > 8000) {
-      // Very slow gallery auto-orbit after 8s idle
       const angle = dt * 0.085;
       const cosA = Math.cos(angle);
       const sinA = Math.sin(angle);
@@ -814,7 +816,7 @@ class FoldedSphereApp {
     const surfacePos = new THREE.Vector3();
     const projected = new THREE.Vector3();
 
-    // Draw all 18 deformed surface coordinate anchors (toggleable via T / H)
+    // Draw all 19 deformed surface coordinate anchors (toggleable via T / H)
     if (this.nodesVisible) {
       for (const nd of this.physics.stats.allNodes || []) {
         this.physics.getDeformedPointForUnitVec(nd.vec, surfacePos);
@@ -833,10 +835,13 @@ class FoldedSphereApp {
 
         if (nd.isExit) {
           ctx.beginPath(); ctx.arc(sx, sy, 5.5, 0, Math.PI * 2); ctx.stroke();
-        } else if (nd.isVoid) {
-          ctx.beginPath(); ctx.arc(sx, sy, 4.0, 0, Math.PI * 2); ctx.stroke();
+        } else if (nd.isDisconnected) {
+          // Diamond marker for repelled disconnected peak
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 4.5); ctx.lineTo(sx + 4.5, sy);
+          ctx.lineTo(sx, sy + 4.5); ctx.lineTo(sx - 4.5, sy);
+          ctx.closePath(); ctx.stroke();
         } else {
-          // Subtle engineering crosshair for each of the 18 endpoints
           const r = isHovered ? 5 : 3;
           ctx.beginPath();
           ctx.moveTo(sx - r, sy); ctx.lineTo(sx + r, sy);
@@ -850,34 +855,24 @@ class FoldedSphereApp {
     const items = [];
     const seen = new Set();
 
-    // 1. Active Exit (highest priority)
     const ex = this.physics.activeExit;
     if (ex && ex.vec) {
       seen.add(ex.id);
-      items.push({
-        unitVec: ex.vec,
-        text: `${ex.id} [EXIT]`,
-        force: true,
-      });
+      items.push({ unitVec: ex.vec, text: `${ex.id} [EXIT]`, force: true });
     }
 
-    // 2. All endpoints (sorted by fold strength so strongest folds claim space first)
-    const sortedAll = [...(this.physics.stats.allNodes || [])].sort((a, b) => (b.foldStrength || 0) - (a.foldStrength || 0));
+    const sortedAll = [...(this.physics.stats.allNodes || [])].sort((a, b) => Math.abs(b.foldStrength || 0) - Math.abs(a.foldStrength || 0));
     for (const nd of sortedAll) {
       if (seen.has(nd.id)) continue;
       seen.add(nd.id);
       let label;
-      if (nd.id === this.hoveredNodeId) {
-        label = `${nd.id} · ${nd.ip}`;
-      } else if (nd.isVoid || nd.rtt_ms === null) {
-        label = `${nd.id} · VOID`;
-      } else {
-        label = `${nd.id} · ${Math.round(nd.rtt_ms)}ms`;
-      }
+      if (nd.id === this.hoveredNodeId) label = `${nd.id} · ${nd.ip}`;
+      else if (nd.isDisconnected || nd.rtt_ms === null) label = `${nd.id} · NO LINK`;
+      else label = `${nd.id} · ${Math.round(nd.rtt_ms)}ms`;
       items.push({
         unitVec: nd.vec,
         text: label,
-        force: nd.id === this.hoveredNodeId || (nd.foldStrength || 0) > 0.25,
+        force: nd.id === this.hoveredNodeId || Math.abs(nd.foldStrength || 0) > 0.25,
       });
     }
 
