@@ -89,14 +89,16 @@ export class PhysicsSphere {
     // detail = 31 => (31+1)^2 * 20 = 20,480 triangles and 10,242 welded vertices.
     this.detail = options.detail ?? 31;
 
-    // Tunable tactile parameters (Continuous 19-Node 3D Vector Displacement / Bump Field)
-    this.alphaPull = options.alphaPull ?? 0.90;
-    this.sigmaPull = options.sigmaPull ?? 0.33;
-    this.sigmaPush = options.sigmaPush ?? 0.27;
+    // Tunable tactile parameters (Ocean-Repel + Continuous 19-Node 3D Bump Field)
+    this.alphaPull = options.alphaPull ?? 0.92;
+    this.sigmaPull = options.sigmaPull ?? 0.34;
+    this.sigmaPush = options.sigmaPush ?? 0.30;
+    this.sigmaPresence = options.sigmaPresence ?? 0.36;
+    this.oceanRepel = options.oceanRepel ?? 0.24;
     this.sigmaWrinkle = this.sigmaPull * 0.42;
-    this.springK = options.springK ?? 34.0;
-    this.dampingC = options.dampingC ?? 6.8;
-    this.volumeCompGain = options.volumeCompGain ?? 0.28;
+    this.springK = options.springK ?? 32.0;
+    this.dampingC = options.dampingC ?? 6.6;
+    this.volumeCompGain = options.volumeCompGain ?? 0.12;
 
     this.geometry = createWeldedIcosahedron(this.radius, this.detail);
     this.vertexCount = this.geometry.attributes.position.count;
@@ -121,7 +123,7 @@ export class PhysicsSphere {
     this.targets = new Float32Array(this.vertexCount * 3);
     this.fieldWeights = new Float32Array(this.vertexCount);
 
-    // Custom vertex attributes (aVoidMask kept at 0.0 for closed watertight bump sculpture)
+    // Custom vertex attributes (closed watertight bump sculpture)
     this.voidMask = new Float32Array(this.vertexCount);
     this.strain = new Float32Array(this.vertexCount);
 
@@ -156,7 +158,7 @@ export class PhysicsSphere {
   }
 
   /**
-   * Ingest a 1 Hz telemetry frame and build the global 19-node Vector Displacement / Bump Field.
+   * Ingest a 1 Hz telemetry frame and build the Ocean-Repel + 19-Node Bump Field.
    */
   applyTelemetry(frame) {
     if (!frame || !frame.active_exit || !Array.isArray(frame.nodes)) return;
@@ -205,14 +207,14 @@ export class PhysicsSphere {
       }
 
       if (isDown) {
-        // Disconnected / Unreachable => Maximum Repulsion (pushed farthest outward & away)
+        // Disconnected / Unreachable => Maximum Repulsion Peak (+0.44 R outward)
         repelledCount += 1;
         const entry = {
           id: nid, asn: node.asn, ip: ipStr, lat: node.lat, lon: node.lon,
           dist_km: distKm, rtt_ms: null, status: node.status, vec: nVec,
-          w: 0, foldStrength: -1.0, repelStrength: 1.0,
+          w: 0, foldStrength: -1.0, repelStrength: 1.0, presenceWeight: 0.0,
           isDisconnected: true, isExit: false,
-          radialPush: 0.36, tangentPush: 0.14,
+          radialPush: 0.44, tangentPush: 0.16,
           awayX, awayY, awayZ,
         };
         allNodes.push(entry);
@@ -229,7 +231,7 @@ export class PhysicsSphere {
         const entry = {
           id: nid, asn: node.asn, ip: ipStr, lat: node.lat, lon: node.lon,
           dist_km: 0, rtt_ms: rtt, delta_ms: delta, status: node.status,
-          vec: nVec, w: 1.0, foldStrength: 0, repelStrength: 0,
+          vec: nVec, w: 1.0, foldStrength: 0, repelStrength: 0, presenceWeight: 1.0,
           isDisconnected: false, isExit: true,
         };
         allNodes.push(entry);
@@ -237,45 +239,48 @@ export class PhysicsSphere {
         continue;
       }
 
-      // Continuous Bump / Displacement mapping around 135 ms pivot:
-      // < 135 ms => Pull closer to anchor exit (stronger when fast & far)
-      // >= 135 ms => Push outward & away from anchor exit (stronger when slower)
-      if (rtt < 135.0) {
-        const speedF = Math.pow(THREE.MathUtils.clamp((135.0 - rtt) / 120.0, 0.0, 1.0), 1.55);
+      // Steep continuous Bump / Displacement around 120 ms pivot:
+      // < 120 ms => Pull tightly inward & toward anchor exit
+      // >= 120 ms => Clearly protrude outward & away (so SYD/GRU at 170-210ms visibly bulge!)
+      if (rtt < 120.0) {
+        const speedF = Math.pow(THREE.MathUtils.clamp((120.0 - rtt) / 108.0, 0.0, 1.0), 1.4);
         const distNorm = THREE.MathUtils.clamp((sepAngle - 0.18) / 1.15, 0.0, 1.0);
         const distF = distNorm * distNorm * (3.0 - 2.0 * distNorm);
-        const pullW = speedF * (0.32 + 0.68 * distF);
+        const pullW = speedF * (0.35 + 0.65 * distF);
 
         const entry = {
           id: nid, asn: node.asn, ip: ipStr, lat: node.lat, lon: node.lon,
           dist_km: distKm, rtt_ms: rtt, delta_ms: delta, status: node.status,
           vec: nVec, basis: buildOrthonormalBasis(nVec),
           w: pullW, foldStrength: pullW, repelStrength: 0,
+          presenceWeight: 0.55 + 0.45 * speedF,
           isDisconnected: false, isExit: false,
-          arriveX: exitVec.x * (0.86 - 0.12 * pullW) + nVec.x * 0.18,
-          arriveY: exitVec.y * (0.86 - 0.12 * pullW) + nVec.y * 0.18,
-          arriveZ: exitVec.z * (0.86 - 0.12 * pullW) + nVec.z * 0.18,
+          arriveX: exitVec.x * (0.82 - 0.14 * pullW) + nVec.x * 0.16,
+          arriveY: exitVec.y * (0.82 - 0.14 * pullW) + nVec.y * 0.16,
+          arriveZ: exitVec.z * (0.82 - 0.14 * pullW) + nVec.z * 0.16,
         };
         allNodes.push(entry);
         reachableNodes.push(entry);
         if (pullW > 0.03) pullNodes.push(entry);
       } else {
-        const slowF = Math.pow(THREE.MathUtils.clamp((rtt - 135.0) / 210.0, 0.0, 1.0), 1.2);
-        const repelW = slowF * 0.72;
-        if (repelW > 0.25) repelledCount += 1;
+        // Concave exponent (0.82) makes 160-240ms nodes clearly bulge outward instead of staying round
+        const slowF = Math.pow(THREE.MathUtils.clamp((rtt - 120.0) / 180.0, 0.0, 1.0), 0.82);
+        const repelW = 0.18 + slowF * 0.68;
+        if (repelW > 0.28) repelledCount += 1;
 
         const entry = {
           id: nid, asn: node.asn, ip: ipStr, lat: node.lat, lon: node.lon,
           dist_km: distKm, rtt_ms: rtt, delta_ms: delta, status: node.status,
           vec: nVec, w: 0, foldStrength: -repelW, repelStrength: repelW,
+          presenceWeight: 0.15 * (1.0 - slowF),
           isDisconnected: false, isExit: false,
-          radialPush: 0.26 * slowF,
-          tangentPush: 0.09 * slowF,
+          radialPush: 0.10 + 0.28 * slowF,
+          tangentPush: 0.05 + 0.10 * slowF,
           awayX, awayY, awayZ,
         };
         allNodes.push(entry);
         reachableNodes.push(entry);
-        if (slowF > 0.03) pushNodes.push(entry);
+        pushNodes.push(entry);
       }
 
       if (delta > 0.5) {
@@ -321,11 +326,13 @@ export class PhysicsSphere {
 
     const inv2SigPull2 = 1.0 / (2.0 * this.sigmaPull * this.sigmaPull);
     const inv2SigPush2 = 1.0 / (2.0 * this.sigmaPush * this.sigmaPush);
+    const inv2SigPres2 = 1.0 / (2.0 * this.sigmaPresence * this.sigmaPresence);
     const inv2SigW2 = 1.0 / (2.0 * this.sigmaWrinkle * this.sigmaWrinkle);
     const wrMin = 0.75 * this.sigmaPull;
     const wrMax = 2.30 * this.sigmaPull;
     const wrCenter = 1.45 * this.sigmaPull;
     const alphaPull = this.alphaPull;
+    const oceanRepel = this.oceanRepel;
 
     const ex = this.activeExit;
     const exVec = ex.vec;
@@ -338,9 +345,8 @@ export class PhysicsSphere {
     const numJitters = jitters.length;
 
     const exitWMax = numPulls > 0 ? pulls[0].w : 0;
-    let radialDeltaSum = 0.0;
 
-    // Pass 1: Continuous 19-node Vector Displacement / Bump Field
+    // Pass 1: Ocean-Repel Baseline + Continuous 19-Node Vector Displacement / Bump Field
     for (let k = 0; k < N; k++) {
       const k3 = k * 3;
       const ux = uArr[k3];
@@ -352,40 +358,40 @@ export class PhysicsSphere {
       let pullDz = 0.0;
       let pullWAccum = 0.0;
       let radialDelta = 0.0;
-      let fieldInfluence = 0.0;
+      let netPresence = 0.0;
 
-      // 1A. Anchor Exit: gentle receptive dimple
-      if (exitWMax > 0.05) {
-        const dotE = ux * exVec.x + uy * exVec.y + uz * exVec.z;
-        if (dotE > 0.45) {
-          const thetaE = Math.acos(Math.min(1, dotE));
-          const gE = Math.exp(-(thetaE * thetaE) / (2.0 * 0.24 * 0.24));
-          radialDelta -= 0.14 * exitWMax * gE;
-          fieldInfluence += gE * exitWMax * 0.5;
-          if (thetaE >= 0.18 && thetaE <= 0.54) {
-            const c1 = ux * exBasis.t1x + uy * exBasis.t1y + uz * exBasis.t1z;
-            const c2 = ux * exBasis.t2x + uy * exBasis.t2y + uz * exBasis.t2z;
-            const phi = Math.atan2(c2, c1);
-            const dT = thetaE - 0.34;
-            radialDelta += 0.020 * exitWMax * Math.sin(7.0 * phi + 0.5 * Math.sin(3.0 * phi)) * Math.exp(-(dT * dT) / (2.0 * 0.11 * 0.11));
-          }
+      // 1A. Anchor Exit: compact connected core
+      const dotE = ux * exVec.x + uy * exVec.y + uz * exVec.z;
+      if (dotE > 0.35) {
+        const thetaE = Math.acos(Math.min(1, dotE));
+        const gPresE = Math.exp(-(thetaE * thetaE) * inv2SigPres2);
+        netPresence += gPresE;
+        const gE = Math.exp(-(thetaE * thetaE) / (2.0 * 0.25 * 0.25));
+        radialDelta -= (0.12 + 0.10 * exitWMax) * gE;
+        if (exitWMax > 0.05 && thetaE >= 0.18 && thetaE <= 0.54) {
+          const c1 = ux * exBasis.t1x + uy * exBasis.t1y + uz * exBasis.t1z;
+          const c2 = ux * exBasis.t2x + uy * exBasis.t2y + uz * exBasis.t2z;
+          const phi = Math.atan2(c2, c1);
+          const dT = thetaE - 0.34;
+          radialDelta += 0.020 * exitWMax * Math.sin(7.0 * phi + 0.5 * Math.sin(3.0 * phi)) * Math.exp(-(dT * dT) / (2.0 * 0.11 * 0.11));
         }
       }
 
-      // 1B. ALL Fast Nodes (< 135 ms): attract & fold toward anchor exit
+      // 1B. ALL Fast Nodes (< 120 ms): strong presence + fold tightly toward anchor exit
       for (let i = 0; i < numPulls; i++) {
         const p = pulls[i];
         const nv = p.vec;
         const dotN = ux * nv.x + uy * nv.y + uz * nv.z;
-        if (dotN > 0.22) {
+        if (dotN > 0.20) {
           const thetaN = Math.acos(Math.min(1, dotN));
+          netPresence += p.presenceWeight * Math.exp(-(thetaN * thetaN) * inv2SigPres2);
+
           const gN = Math.exp(-(thetaN * thetaN) * inv2SigPull2);
           const contrib = alphaPull * p.w * gN;
           pullDx += contrib * (p.arriveX - ux);
           pullDy += contrib * (p.arriveY - uy);
           pullDz += contrib * (p.arriveZ - uz);
           pullWAccum += contrib;
-          fieldInfluence += gN * p.w;
 
           if (p.w > 0.25 && thetaN >= wrMin && thetaN <= wrMax) {
             const b = p.basis;
@@ -398,29 +404,31 @@ export class PhysicsSphere {
         }
       }
 
-      // Normalize overlapping pull vectors so multiple nearby fast nodes blend smoothly without overshoot
       const pullNorm = pullWAccum > 0.95 ? (0.95 / pullWAccum) : 1.0;
       let tx = ux + pullDx * pullNorm;
       let ty = uy + pullDy * pullNorm;
       let tz = uz + pullDz * pullNorm;
 
-      // 2. ALL Slow (>= 135 ms) & Disconnected Nodes: push outward & away like positive bump peaks
+      // 2. Empty Oceans / Unconnected Regions: actively recede outward away from the connected core
+      const emptyFactor = Math.max(0.0, 1.0 - Math.min(1.0, netPresence));
+      radialDelta += oceanRepel * emptyFactor;
+
+      // 3. ALL Slow (>= 120 ms) & Disconnected Nodes: push clearly outward & away as prominent peaks
       for (let i = 0; i < numPushes; i++) {
         const ps = pushes[i];
         const pv = ps.vec;
         const dotP = ux * pv.x + uy * pv.y + uz * pv.z;
-        if (dotP > 0.42) {
+        if (dotP > 0.35) {
           const thetaP = Math.acos(Math.min(1, dotP));
           const gP = Math.exp(-(thetaP * thetaP) * inv2SigPush2);
           radialDelta += ps.radialPush * gP;
           tx += ps.tangentPush * gP * ps.awayX;
           ty += ps.tangentPush * gP * ps.awayY;
           tz += ps.tangentPush * gP * ps.awayZ;
-          fieldInfluence += gP * ps.repelStrength;
         }
       }
 
-      // 3. Jitter micro-tremor
+      // 4. Jitter micro-tremor
       for (let i = 0; i < numJitters; i++) {
         const j = jitters[i];
         const jv = j.vec;
@@ -439,13 +447,10 @@ export class PhysicsSphere {
       tArr[k3] = tx;
       tArr[k3 + 1] = ty;
       tArr[k3 + 2] = tz;
-      fwArr[k] = fieldInfluence > 1.0 ? 1.0 : fieldInfluence;
-      radialDeltaSum += (Math.hypot(tx, ty, tz) - this.radius);
+      fwArr[k] = emptyFactor;
     }
 
-    // Pass 2: Gentle air-filled volume compensation + viscoelastic spring-damper integration
-    const meanDeltaR = radialDeltaSum / N;
-    const compScale = -this.volumeCompGain * meanDeltaR;
+    // Pass 2: Viscoelastic spring-damper integration
     const K = this.springK;
     const C = this.dampingC;
 
@@ -455,10 +460,9 @@ export class PhysicsSphere {
       const uy = uArr[k3 + 1];
       const uz = uArr[k3 + 2];
 
-      const comp = compScale * (1.0 - fwArr[k]);
-      const tx = tArr[k3] + ux * comp;
-      const ty = tArr[k3 + 1] + uy * comp;
-      const tz = tArr[k3 + 2] + uz * comp;
+      const tx = tArr[k3];
+      const ty = tArr[k3 + 1];
+      const tz = tArr[k3 + 2];
 
       const px = pArr[k3];
       const py = pArr[k3 + 1];
@@ -484,7 +488,7 @@ export class PhysicsSphere {
       pArr[k3 + 1] = ny;
       pArr[k3 + 2] = nz;
 
-      strainArr[k] = Math.min(1.0, Math.hypot(nx - ux, ny - uy, nz - uz) * 1.35);
+      strainArr[k] = Math.min(1.0, Math.hypot(nx - ux, ny - uy, nz - uz) * 1.25);
     }
 
     this.geometry.attributes.position.needsUpdate = true;
