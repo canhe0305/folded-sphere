@@ -89,12 +89,12 @@ export class PhysicsSphere {
     // detail = 31 => (31+1)^2 * 20 = 20,480 triangles and 10,242 welded vertices.
     this.detail = options.detail ?? 31;
 
-    // Tunable tactile parameters (Ocean-Repel + Continuous 19-Node 3D Bump Field)
-    this.alphaPull = options.alphaPull ?? 0.92;
-    this.sigmaPull = options.sigmaPull ?? 0.34;
-    this.sigmaPush = options.sigmaPush ?? 0.30;
-    this.sigmaPresence = options.sigmaPresence ?? 0.36;
-    this.oceanRepel = options.oceanRepel ?? 0.24;
+    // Tunable tactile parameters (Adaptive Median Pivot + Crisp Non-Stacking Bump Field)
+    this.alphaPull = options.alphaPull ?? 0.94;
+    this.sigmaPull = options.sigmaPull ?? 0.31;
+    this.sigmaPush = options.sigmaPush ?? 0.21;
+    this.sigmaPresence = options.sigmaPresence ?? 0.34;
+    this.oceanRepel = options.oceanRepel ?? 0.13;
     this.sigmaWrinkle = this.sigmaPull * 0.42;
     this.springK = options.springK ?? 32.0;
     this.dampingC = options.dampingC ?? 6.6;
@@ -163,7 +163,7 @@ export class PhysicsSphere {
   }
 
   /**
-   * Ingest a telemetry frame and build the Ocean-Repel + 19-Node Bump Field.
+   * Ingest a telemetry frame and build the Adaptive-Pivot 19-Node Bump Field.
    */
   applyTelemetry(frame) {
     if (!frame || !frame.active_exit || !Array.isArray(frame.nodes)) return;
@@ -179,6 +179,22 @@ export class PhysicsSphere {
       vec: exitVec,
       basis: buildOrthonormalBasis(exitVec),
     };
+
+    // Compute adaptive median RTT pivot from reachable remote nodes so fast links ALWAYS pull
+    // regardless of whether the visitor's baseline network is 30ms or 160ms!
+    const remoteRtts = [];
+    for (const node of frame.nodes) {
+      if (node.id === ex.id) continue;
+      if (node.status === 'TIMEOUT' || node.status === 'UNREACHABLE' || node.rtt_ms === null) continue;
+      remoteRtts.push(Number(node.rtt_ms));
+    }
+    remoteRtts.sort((a, b) => a - b);
+    const minRtt = remoteRtts.length > 0 ? remoteRtts[0] : 20.0;
+    const maxRtt = remoteRtts.length > 0 ? remoteRtts[remoteRtts.length - 1] : 300.0;
+    const medianRtt = remoteRtts.length > 0 ? remoteRtts[Math.floor(remoteRtts.length * 0.48)] : 120.0;
+    const pivotRtt = THREE.MathUtils.clamp(medianRtt, 65.0, 240.0);
+    const pullSpan = Math.max(30.0, pivotRtt - minRtt);
+    const pushSpan = Math.max(45.0, maxRtt - pivotRtt);
 
     const pullNodes = [];
     const pushNodes = [];
@@ -215,14 +231,14 @@ export class PhysicsSphere {
       }
 
       if (isDown) {
-        // Disconnected / Unreachable => Maximum Repulsion Peak (+0.44 R outward) + Cold-Grey Mist
+        // Disconnected / Unreachable => Maximum Repulsion Peak (+0.38 R outward) + Cold-Grey Mist
         repelledCount += 1;
         const entry = {
           id: nid, asn: node.asn, ip: ipStr, lat: node.lat, lon: node.lon,
           dist_km: distKm, rtt_ms: null, status: node.status, vec: nVec,
           w: 0, foldStrength: -1.0, repelStrength: 1.0, presenceWeight: 0.0,
           isDisconnected: true, isExit: false,
-          radialPush: 0.44, tangentPush: 0.16,
+          radialPush: 0.38, tangentPush: 0.12,
           awayX, awayY, awayZ,
         };
         allNodes.push(entry);
@@ -255,41 +271,43 @@ export class PhysicsSphere {
         continue;
       }
 
-      // Steep continuous Bump / Displacement around 120 ms pivot (+ detour amplification)
-      if (rtt < 120.0) {
-        const speedF = Math.pow(THREE.MathUtils.clamp((120.0 - rtt) / 108.0, 0.0, 1.0), 1.4);
-        const distNorm = THREE.MathUtils.clamp((sepAngle - 0.18) / 1.15, 0.0, 1.0);
+      // Adaptive relative latency pivot:
+      // Faster than median => Pull tightly toward anchor exit (direct fold!)
+      // Slower than median => Distinct non-stacking outward repulsion
+      if (rtt < pivotRtt) {
+        const speedF = Math.pow(THREE.MathUtils.clamp((pivotRtt - rtt) / pullSpan, 0.0, 1.0), 1.2);
+        const distNorm = THREE.MathUtils.clamp((sepAngle - 0.12) / 1.05, 0.0, 1.0);
         const distF = distNorm * distNorm * (3.0 - 2.0 * distNorm);
-        const pullW = speedF * (0.35 + 0.65 * distF);
+        const pullW = speedF * (0.48 + 0.52 * distF);
 
         const entry = {
           id: nid, asn: node.asn, ip: ipStr, lat: node.lat, lon: node.lon,
           dist_km: distKm, rtt_ms: rtt, delta_ms: delta, detour_ratio: detour, status: node.status,
           vec: nVec, basis: buildOrthonormalBasis(nVec),
           w: pullW, foldStrength: pullW, repelStrength: 0,
-          presenceWeight: 0.55 + 0.45 * speedF,
+          presenceWeight: 0.65 + 0.35 * speedF,
           isDisconnected: false, isExit: false,
-          arriveX: exitVec.x * (0.82 - 0.14 * pullW) + nVec.x * 0.16,
-          arriveY: exitVec.y * (0.82 - 0.14 * pullW) + nVec.y * 0.16,
-          arriveZ: exitVec.z * (0.82 - 0.14 * pullW) + nVec.z * 0.16,
+          arriveX: exitVec.x * (0.84 - 0.12 * pullW) + nVec.x * 0.16,
+          arriveY: exitVec.y * (0.84 - 0.12 * pullW) + nVec.y * 0.16,
+          arriveZ: exitVec.z * (0.84 - 0.12 * pullW) + nVec.z * 0.16,
         };
         allNodes.push(entry);
         reachableNodes.push(entry);
-        if (pullW > 0.03) pullNodes.push(entry);
+        if (pullW > 0.04) pullNodes.push(entry);
       } else {
-        const slowF = Math.pow(THREE.MathUtils.clamp((rtt - 120.0) / 180.0, 0.0, 1.0), 0.82);
-        const detourBoost = THREE.MathUtils.clamp((detour - 2.2) * 0.05, 0.0, 0.14);
-        const repelW = Math.min(0.95, 0.18 + slowF * 0.68 + detourBoost);
-        if (repelW > 0.28) repelledCount += 1;
+        const slowF = Math.pow(THREE.MathUtils.clamp((rtt - pivotRtt) / pushSpan, 0.0, 1.0), 0.9);
+        const detourBoost = THREE.MathUtils.clamp((detour - 2.4) * 0.04, 0.0, 0.10);
+        const repelW = Math.min(0.92, 0.12 + slowF * 0.66 + detourBoost);
+        if (repelW > 0.25) repelledCount += 1;
 
         const entry = {
           id: nid, asn: node.asn, ip: ipStr, lat: node.lat, lon: node.lon,
           dist_km: distKm, rtt_ms: rtt, delta_ms: delta, detour_ratio: detour, status: node.status,
           vec: nVec, w: 0, foldStrength: -repelW, repelStrength: repelW,
-          presenceWeight: 0.15 * (1.0 - slowF),
+          presenceWeight: 0.22 * (1.0 - slowF),
           isDisconnected: false, isExit: false,
-          radialPush: 0.10 + 0.28 * slowF + detourBoost,
-          tangentPush: 0.05 + 0.10 * slowF,
+          radialPush: 0.08 + 0.24 * slowF + detourBoost,
+          tangentPush: 0.03 + 0.07 * slowF,
           awayX, awayY, awayZ,
         };
         allNodes.push(entry);
@@ -348,9 +366,9 @@ export class PhysicsSphere {
     const inv2SigPush2 = 1.0 / (2.0 * this.sigmaPush * this.sigmaPush);
     const inv2SigPres2 = 1.0 / (2.0 * this.sigmaPresence * this.sigmaPresence);
     const inv2SigW2 = 1.0 / (2.0 * this.sigmaWrinkle * this.sigmaWrinkle);
-    const inv2SigMist2 = 1.0 / (2.0 * 0.28 * 0.28);
+    const inv2SigMist2 = 1.0 / (2.0 * 0.26 * 0.26);
     const wrMin = 0.75 * this.sigmaPull;
-    const wrMax = 2.30 * this.sigmaPull;
+    const wrMax = 2.25 * this.sigmaPull;
     const wrCenter = 1.45 * this.sigmaPull;
     const alphaPull = this.alphaPull;
     const oceanRepel = this.oceanRepel;
@@ -369,7 +387,7 @@ export class PhysicsSphere {
 
     const exitWMax = numPulls > 0 ? pulls[0].w : 0;
 
-    // Pass 1: Ocean-Repel Baseline + Continuous 19-Node Vector Displacement / Bump Field
+    // Pass 1: Adaptive-Pivot Non-Stacking Bump & Suction Field
     for (let k = 0; k < N; k++) {
       const k3 = k * 3;
       const ux = uArr[k3];
@@ -390,23 +408,23 @@ export class PhysicsSphere {
         const thetaE = Math.acos(Math.min(1, dotE));
         const gPresE = Math.exp(-(thetaE * thetaE) * inv2SigPres2);
         netPresence += gPresE;
-        const gE = Math.exp(-(thetaE * thetaE) / (2.0 * 0.25 * 0.25));
-        radialDelta -= (0.12 + 0.10 * exitWMax) * gE;
-        if (exitWMax > 0.05 && thetaE >= 0.18 && thetaE <= 0.54) {
+        const gE = Math.exp(-(thetaE * thetaE) / (2.0 * 0.24 * 0.24));
+        radialDelta -= (0.10 + 0.10 * exitWMax) * gE;
+        if (exitWMax > 0.05 && thetaE >= 0.18 && thetaE <= 0.52) {
           const c1 = ux * exBasis.t1x + uy * exBasis.t1y + uz * exBasis.t1z;
           const c2 = ux * exBasis.t2x + uy * exBasis.t2y + uz * exBasis.t2z;
           const phi = Math.atan2(c2, c1);
-          const dT = thetaE - 0.34;
+          const dT = thetaE - 0.33;
           radialDelta += 0.020 * exitWMax * Math.sin(7.0 * phi + 0.5 * Math.sin(3.0 * phi)) * Math.exp(-(dT * dT) / (2.0 * 0.11 * 0.11));
         }
       }
 
-      // 1B. ALL Fast Nodes (< 120 ms): strong presence + fold tightly toward anchor exit
+      // 1B. ALL Fast Nodes (< median RTT): fold tightly toward anchor exit
       for (let i = 0; i < numPulls; i++) {
         const p = pulls[i];
         const nv = p.vec;
         const dotN = ux * nv.x + uy * nv.y + uz * nv.z;
-        if (dotN > 0.20) {
+        if (dotN > 0.25) {
           const thetaN = Math.acos(Math.min(1, dotN));
           netPresence += p.presenceWeight * Math.exp(-(thetaN * thetaN) * inv2SigPres2);
 
@@ -417,13 +435,13 @@ export class PhysicsSphere {
           pullDz += contrib * (p.arriveZ - uz);
           pullWAccum += contrib;
 
-          if (p.w > 0.25 && thetaN >= wrMin && thetaN <= wrMax) {
+          if (p.w > 0.22 && thetaN >= wrMin && thetaN <= wrMax) {
             const b = p.basis;
             const c1 = ux * b.t1x + uy * b.t1y + uz * b.t1z;
             const c2 = ux * b.t2x + uy * b.t2y + uz * b.t2z;
             const phi = Math.atan2(c2, c1);
             const dT = thetaN - wrCenter;
-            radialDelta += 0.026 * p.w * Math.sin(7.0 * phi + 0.5 * Math.sin(3.0 * phi)) * Math.exp(-(dT * dT) * inv2SigW2);
+            radialDelta += 0.024 * p.w * Math.sin(7.0 * phi + 0.5 * Math.sin(3.0 * phi)) * Math.exp(-(dT * dT) * inv2SigW2);
           }
         }
       }
@@ -433,26 +451,37 @@ export class PhysicsSphere {
       let ty = uy + pullDy * pullNorm;
       let tz = uz + pullDz * pullNorm;
 
-      // 2. Empty Oceans / Unconnected Regions: actively recede outward
+      // 2. Empty Oceans / Unconnected Regions: gently recede outward
       const emptyFactor = Math.max(0.0, 1.0 - Math.min(1.0, netPresence));
       radialDelta += oceanRepel * emptyFactor;
 
-      // 3. ALL Slow (>= 120 ms) & Disconnected Nodes: push clearly outward & away
-      let pushRadAccum = 0.0;
+      // 3. ALL Slow (>= median RTT) & Disconnected Nodes:
+      // Use local MAX envelope instead of additive stacking so adjacent cities never fuse into giant blobs!
+      let maxPushRad = 0.0;
+      let bestTanX = 0.0;
+      let bestTanY = 0.0;
+      let bestTanZ = 0.0;
       for (let i = 0; i < numPushes; i++) {
         const ps = pushes[i];
         const pv = ps.vec;
         const dotP = ux * pv.x + uy * pv.y + uz * pv.z;
-        if (dotP > 0.35) {
+        if (dotP > 0.55) {
           const thetaP = Math.acos(Math.min(1, dotP));
           const gP = Math.exp(-(thetaP * thetaP) * inv2SigPush2);
-          pushRadAccum += ps.radialPush * gP;
-          tx += ps.tangentPush * gP * ps.awayX;
-          ty += ps.tangentPush * gP * ps.awayY;
-          tz += ps.tangentPush * gP * ps.awayZ;
+          const rVal = ps.radialPush * gP;
+          if (rVal > maxPushRad) {
+            maxPushRad = rVal;
+            const tVal = ps.tangentPush * gP;
+            bestTanX = tVal * ps.awayX;
+            bestTanY = tVal * ps.awayY;
+            bestTanZ = tVal * ps.awayZ;
+          }
         }
       }
-      radialDelta += 0.44 * Math.tanh(pushRadAccum / 0.44);
+      radialDelta += maxPushRad;
+      tx += bestTanX;
+      ty += bestTanY;
+      tz += bestTanZ;
 
       // 4. Cold-Grey Desaturation Mist around Unreachable / Disconnected Nodes
       for (let i = 0; i < numDiscon; i++) {
