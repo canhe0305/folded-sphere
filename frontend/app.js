@@ -542,15 +542,20 @@ class FoldedSphereApp {
     }
   }
 
-  _connectWebSocket() {
+  _connectWebSocket(useSameOriginFallback = false) {
     const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
     const host = window.location.hostname || 'localhost';
-    const wsUrl = `${proto}://${host}:8765`;
+    const isLocal = host === 'localhost' || host === '127.0.0.1';
+    const wsUrl = (!isLocal || useSameOriginFallback)
+      ? `${proto}://${window.location.host}/ws`
+      : `${proto}://${host}:8765`;
 
     const ws = new WebSocket(wsUrl);
     this.ws = ws;
+    let opened = false;
 
     ws.addEventListener('open', () => {
+      opened = true;
       this._pushLog(`WS CONNECTED -> ${wsUrl}`);
     });
 
@@ -566,7 +571,8 @@ class FoldedSphereApp {
     ws.addEventListener('close', () => {
       this.hudSource.textContent = 'RECONNECTING';
       this._pushLog('WS CLOSED — RETRY 2S');
-      setTimeout(() => this._connectWebSocket(), 2000);
+      const nextFallback = !opened && isLocal ? !useSameOriginFallback : useSameOriginFallback;
+      setTimeout(() => this._connectWebSocket(nextFallback), 2000);
     });
 
     ws.addEventListener('error', () => {

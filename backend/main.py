@@ -28,9 +28,24 @@ class TelemetryHub:
     def __init__(self, prober: BaseProber, recorder: Optional[JsonlRecorder]) -> None:
         self.prober = prober
         self.recorder = recorder
-        self.clients: set[WebSocketServerProtocol] = set()
+        self.clients: set[Any] = set()
         self.latest_frame: Optional[dict[str, Any]] = None
         self._wake_event = asyncio.Event()
+
+    async def _send_text(self, client: Any, text: str) -> None:
+        if isinstance(client, web.WebSocketResponse):
+            await client.send_str(text)
+        else:
+            await client.send(text)
+
+    def _handle_command(self, raw_msg: str) -> None:
+        try:
+            msg = json.loads(raw_msg)
+        except Exception:
+            return
+        if msg.get("cmd") == "next_exit":
+            if self.prober.trigger_next_exit():
+                self._wake_event.set()
 
     async def handle_ws(self, ws: WebSocketServerProtocol) -> None:
         self.clients.add(ws)
@@ -38,17 +53,26 @@ class TelemetryHub:
             if self.latest_frame is not None:
                 await ws.send(json.dumps(self.latest_frame, separators=(",", ":")))
             async for raw_msg in ws:
-                try:
-                    msg = json.loads(raw_msg)
-                except Exception:
-                    continue
-                if msg.get("cmd") == "next_exit":
-                    if self.prober.trigger_next_exit():
-                        self._wake_event.set()
+                if isinstance(raw_msg, str):
+                    self._handle_command(raw_msg)
         except websockets.ConnectionClosed:
             pass
         finally:
             self.clients.discard(ws)
+
+    async def handle_aiohttp_ws(self, request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        self.clients.add(ws)
+        try:
+            if self.latest_frame is not None:
+                await ws.send_str(json.dumps(self.latest_frame, separators=(",", ":")))
+            async for msg in ws:
+                if msg.type == web.WSMsgType.TEXT:
+                    self._handle_command(msg.data)
+        finally:
+            self.clients.discard(ws)
+        return ws
 
     async def broadcast_loop(self, stop_event: asyncio.Event) -> None:
         while not stop_event.is_set():
@@ -60,10 +84,10 @@ class TelemetryHub:
 
             if self.clients:
                 payload = json.dumps(frame, separators=(",", ":"))
-                dead: list[WebSocketServerProtocol] = []
+                dead: list[Any] = []
                 for ws in list(self.clients):
                     try:
-                        await ws.send(payload)
+                        await self._send_text(ws, payload)
                     except Exception:
                         dead.append(ws)
                 for ws in dead:
@@ -76,13 +100,14 @@ class TelemetryHub:
                 pass
 
 
-def create_http_app(frontend_dir: Path) -> web.Application:
+def create_http_app(frontend_dir: Path, hub: TelemetryHub) -> web.Application:
     app = web.Application()
 
     async def index_handler(_request: web.Request) -> web.FileResponse:
         return web.FileResponse(frontend_dir / "index.html")
 
     app.router.add_get("/", index_handler)
+    app.router.add_get("/ws", hub.handle_aiohttp_ws)
     app.router.add_static("/", frontend_dir, show_index=False)
     return app
 
@@ -112,8 +137,8 @@ async def run_server(args: argparse.Namespace) -> None:
         except NotImplementedError:
             pass
 
-    # Start HTTP static server
-    http_app = create_http_app(frontend_dir)
+    # Start HTTP static server (+ same-origin /ws endpoint)
+    http_app = create_http_app(frontend_dir, hub)
     runner = web.AppRunner(http_app)
     await runner.setup()
     site = web.TCPSite(runner, args.host, args.http_port)
