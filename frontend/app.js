@@ -8,6 +8,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 import { STLExporter } from './vendor/STLExporter.js';
 import { PhysicsSphere } from './physics_sphere.js';
 import { WebMockProber } from './mock_web.js';
+import { BrowserLiveProber } from './browser_prober.js';
 
 const THEMES = {
   dark: {
@@ -94,11 +95,6 @@ function enhanceLatexMaterial(material, uniforms) {
         varying float vStrain;`
       )
       .replace(
-        '#include <clipping_planes_fragment>',
-        `#include <clipping_planes_fragment>
-        if (vVoidMask > 0.58) discard;`
-      )
-      .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         if (!gl_FrontFacing) {
@@ -106,9 +102,8 @@ function enhanceLatexMaterial(material, uniforms) {
         } else {
           vec3 u = normalize(vUnitDir);
           float latDeg = asin(clamp(u.y, -1.0, 1.0)) * 57.2957795;
-          float lonDeg = atan(u.z, -u.x) * 57.2957795;
+          float lonDeg = atan(-u.z, u.x) * 57.2957795;
 
-          // Ultra-fine procedural lat/lon graticule every 30 deg (pure engineering scale, zero geography)
           float latMod = abs(fract((latDeg + 15.0) / 30.0) - 0.5) * 30.0;
           float lonScale = max(0.22, cos(radians(latDeg)));
           float lonMod = abs(fract((lonDeg + 15.0) / 30.0) - 0.5) * 30.0 * lonScale;
@@ -117,10 +112,9 @@ function enhanceLatexMaterial(material, uniforms) {
           float lonLine = 1.0 - smoothstep(0.08, 0.24, lonMod);
           float grat = max(latLine, lonLine) * uGraticuleStrength;
 
-          // Subtle darkening along high-strain pinch creases & void rim
-          float rimDark = smoothstep(0.32, 0.58, vVoidMask) * 0.24;
+          float mistDark = smoothstep(0.10, 0.80, vVoidMask) * 0.22;
           float strainDark = vStrain * 0.08;
-          diffuseColor.rgb *= (1.0 - grat - strainDark - rimDark);
+          diffuseColor.rgb *= (1.0 - grat - strainDark - mistDark);
         }`
       )
       .replace(
@@ -131,40 +125,11 @@ function enhanceLatexMaterial(material, uniforms) {
         #include <dithering_fragment>`
       );
   };
-  material.customProgramCacheKey = () => 'folded-sphere-latex-v2';
+  material.customProgramCacheKey = () => 'folded-sphere-latex-v3';
 }
 
-/**
- * Injects void perforation discard into basic/wireframe/occluder/membrane materials.
- */
-function enhanceVoidDiscardMaterial(material, cacheKey) {
-  material.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        attribute float aVoidMask;
-        varying float vVoidMask;`
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-        vVoidMask = aVoidMask;`
-      );
-
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        varying float vVoidMask;`
-      )
-      .replace(
-        '#include <clipping_planes_fragment>',
-        `#include <clipping_planes_fragment>
-        if (vVoidMask > 0.58) discard;`
-      );
-  };
-  material.customProgramCacheKey = () => cacheKey;
+function enhanceVoidDiscardMaterial(_material, _cacheKey) {
+  // Watertight closed surface mode: no fragment discard
 }
 
 class FoldedSphereApp {
@@ -178,13 +143,15 @@ class FoldedSphereApp {
     this.hudCoord = document.getElementById('hud-coord');
     this.hudSource = document.getElementById('hud-source');
     this.hudMode = document.getElementById('hud-mode');
+    this.hudReachable = document.getElementById('hud-reachable');
     this.hudAvgRtt = document.getElementById('hud-avg-rtt');
-    this.hudPinches = document.getElementById('hud-pinches');
+    this.hudDetour = document.getElementById('hud-detour');
     this.hudVoids = document.getElementById('hud-voids');
     this.hudLogList = document.getElementById('hud-log-list');
     this.freezeIndicator = document.getElementById('freeze-indicator');
     this.nodesTbody = document.getElementById('nodes-tbody');
     this.btnToggleNodes = document.getElementById('btn-toggle-nodes');
+    this.btnLiveMode = document.getElementById('btn-live-mode');
 
     // App state
     this.themeName = 'dark';
@@ -193,6 +160,10 @@ class FoldedSphereApp {
     this.nodesVisible = true;
     this.hoveredNodeId = null;
     this.frozen = false;
+    this.sourceMode = 'live-browser'; // 'ws' | 'live-browser' | 'mock-web'
+    this.liveProber = null;
+    this.liveLoopTimer = null;
+    this.isProbing = false;
     this.logs = [];
     this.latestTick = 0;
     this.ws = null;
@@ -373,7 +344,6 @@ class FoldedSphereApp {
         varying vec3 vUnitDir;
         varying float vVoidMask;
         void main() {
-          if (vVoidMask > 0.58) discard;
           if (!gl_FrontFacing) {
             gl_FragColor = vec4(uInnerColor, 1.0);
             return;
@@ -383,8 +353,13 @@ class FoldedSphereApp {
           float lon = atan(-u.z, u.x);
           vec2 uv = vec2(lon / 6.28318530718 + 0.5, lat / 3.14159265359 + 0.5);
           vec3 tex = texture2D(uEarthMap, uv).rgb;
-          float rimDark = smoothstep(0.35, 0.58, vVoidMask) * 0.35;
-          gl_FragColor = vec4(tex * (1.0 - rimDark), 1.0);
+
+          // Unreachable / NO LINK regions drain of natural color into desaturated cold-grey mist
+          float luma = dot(tex, vec3(0.299, 0.587, 0.114));
+          vec3 mist = mix(vec3(luma * 0.72), vec3(0.38, 0.41, 0.45), 0.48);
+          float mistFactor = smoothstep(0.08, 0.72, vVoidMask);
+          vec3 finalCol = mix(tex, mist, mistFactor);
+          gl_FragColor = vec4(finalCol, 1.0);
         }
       `,
       side: THREE.DoubleSide,
@@ -491,6 +466,8 @@ class FoldedSphereApp {
         else if (act === 'm2') this._setMaterialMode(2);
         else if (act === 'm3') this._setMaterialMode(3);
         else if (act === 'm4') this._setMaterialMode(4);
+        else if (act === 'live') this._toggleLiveDemo();
+        else if (act === 'probe') this._triggerManualProbe();
         else if (act === 'nodes') this._toggleNodes();
         else if (act === 'next') this._requestNextExit();
         else if (act === 'theme') this._toggleTheme();
@@ -524,6 +501,8 @@ class FoldedSphereApp {
     else if (key === '2') this._setMaterialMode(2);
     else if (key === '3') this._setMaterialMode(3);
     else if (key === '4') this._setMaterialMode(4);
+    else if (key === 'm') this._toggleLiveDemo();
+    else if (key === 'r') this._triggerManualProbe();
     else if (key === 't') this._toggleNodes();
     else if (key === 'i') this._toggleTheme();
     else if (key === 'h') this._toggleHud();
@@ -536,6 +515,36 @@ class FoldedSphereApp {
       this._exportPNG();
     } else if (key === 'e') {
       this._exportSTL();
+    }
+  }
+
+  _toggleLiveDemo() {
+    if (this.sourceMode === 'live-browser') {
+      this._stopLocalTimers();
+      this._startWebMockFallback();
+    } else {
+      this._stopLocalTimers();
+      this._startBrowserLiveProbe();
+    }
+  }
+
+  _triggerManualProbe() {
+    if (this.sourceMode !== 'live-browser') {
+      this._stopLocalTimers();
+      this._startBrowserLiveProbe();
+      return;
+    }
+    this._runLiveProbeTick(true);
+  }
+
+  _stopLocalTimers() {
+    if (this._webMockTimer) {
+      clearInterval(this._webMockTimer);
+      this._webMockTimer = null;
+    }
+    if (this.liveLoopTimer) {
+      clearInterval(this.liveLoopTimer);
+      this.liveLoopTimer = null;
     }
   }
 
@@ -645,14 +654,53 @@ class FoldedSphereApp {
     }
   }
 
+  async _runLiveProbeTick(forceExitCheck = false) {
+    if (this.isProbing || !this.liveProber) return;
+    this.isProbing = true;
+    this.hudSource.textContent = 'PROBING...';
+    try {
+      const frame = await this.liveProber.probeFrame(forceExitCheck);
+      if (this.sourceMode === 'live-browser') {
+        this._handleTelemetryFrame(frame);
+      }
+    } catch (err) {
+      console.error('Live browser probe error:', err);
+    } finally {
+      this.isProbing = false;
+    }
+  }
+
+  _startBrowserLiveProbe() {
+    this._stopLocalTimers();
+    this.webMock = null;
+    this.sourceMode = 'live-browser';
+    if (!this.liveProber) this.liveProber = new BrowserLiveProber(2800);
+    if (this.btnLiveMode) {
+      this.btnLiveMode.textContent = '[M] LIVE';
+      this.btnLiveMode.classList.add('active');
+    }
+    this._pushLog('LIVE BROWSER PROBE -> MEASURING YOUR NETWORK');
+    this._runLiveProbeTick(true);
+    this.liveLoopTimer = setInterval(() => {
+      if (!this.frozen && this.sourceMode === 'live-browser') {
+        this._runLiveProbeTick(false);
+      }
+    }, 4500);
+  }
+
   _startWebMockFallback() {
-    if (this.webMock) return;
+    this._stopLocalTimers();
+    this.sourceMode = 'mock-web';
     this.webMock = new WebMockProber();
-    this._pushLog('STATIC HOST -> IN-BROWSER MOCK');
+    if (this.btnLiveMode) {
+      this.btnLiveMode.textContent = '[M] DEMO';
+      this.btnLiveMode.classList.remove('active');
+    }
+    this._pushLog('DEMO MODE -> IN-BROWSER SIMULATION');
     this._handleTelemetryFrame(this.webMock.nextFrame(false));
     this._handleTelemetryFrame(this.webMock.nextFrame(false));
     this._webMockTimer = setInterval(() => {
-      if (!this.frozen) {
+      if (!this.frozen && this.sourceMode === 'mock-web') {
         this._handleTelemetryFrame(this.webMock.nextFrame(false));
       }
     }, 1000);
@@ -663,9 +711,9 @@ class FoldedSphereApp {
     const host = window.location.hostname || 'localhost';
     const isLocal = host === 'localhost' || host === '127.0.0.1';
 
-    // On static hosts (Vercel, GitHub Pages, file://), run in-browser mock immediately
+    // On static hosts (GitHub Pages, Vercel, file://), launch real BrowserLiveProber immediately!
     if (!isLocal && (host.endsWith('.vercel.app') || host.endsWith('.github.io') || window.location.protocol === 'file:')) {
-      this._startWebMockFallback();
+      this._startBrowserLiveProbe();
       return;
     }
 
@@ -678,14 +726,15 @@ class FoldedSphereApp {
     let opened = false;
 
     const fallbackTimer = setTimeout(() => {
-      if (!opened && !this.webMock) {
+      if (!opened && this.sourceMode !== 'ws') {
         ws.close();
-        this._startWebMockFallback();
+        this._startBrowserLiveProbe();
       }
     }, 1800);
 
     ws.addEventListener('open', () => {
       opened = true;
+      this.sourceMode = 'ws';
       clearTimeout(fallbackTimer);
       this._pushLog(`WS CONNECTED -> ${wsUrl}`);
     });
@@ -701,15 +750,15 @@ class FoldedSphereApp {
 
     ws.addEventListener('close', () => {
       clearTimeout(fallbackTimer);
-      if (this.webMock) return;
-      if (!opened && !useSameOriginFallback && isLocal) {
-        this._connectWebSocket(true);
+      if (this.sourceMode !== 'ws' && !opened) {
+        if (!useSameOriginFallback && isLocal) {
+          this._connectWebSocket(true);
+          return;
+        }
+        this._startBrowserLiveProbe();
         return;
       }
-      if (!opened) {
-        this._startWebMockFallback();
-        return;
-      }
+      if (this.sourceMode !== 'ws') return;
       this.hudSource.textContent = 'RECONNECTING';
       this._pushLog('WS CLOSED — RETRY 2S');
       setTimeout(() => this._connectWebSocket(useSameOriginFallback), 2000);
@@ -727,23 +776,26 @@ class FoldedSphereApp {
     const ex = frame.active_exit;
     this.hudExit.textContent = `${ex.id} (${ex.asn})`;
     if (this.hudCoord) this.hudCoord.textContent = formatLatLon(ex.lat, ex.lon);
-    this.hudSource.textContent = String(frame.mode || 'MOCK').toUpperCase();
+    this.hudSource.textContent = frame.mode === 'live-browser'
+      ? 'LIVE (BROWSER)'
+      : String(frame.mode || 'DEMO').toUpperCase();
 
     const stats = this.physics.stats;
+    if (this.hudReachable) this.hudReachable.textContent = `${stats.reachableCount}/${stats.totalCount || 19}`;
     this.hudAvgRtt.textContent = stats.avgRtt !== null ? `${stats.avgRtt.toFixed(1)} ms` : '-- ms';
-    this.hudPinches.textContent = String(stats.activePinches);
+    if (this.hudDetour) this.hudDetour.textContent = stats.avgDetour !== null ? `${stats.avgDetour.toFixed(1)}x` : '--';
     this.hudVoids.textContent = String(stats.repelledCount ?? 0);
     this._renderNodesTable();
 
     const disconnected = (stats.allNodes || []).filter((n) => n.isDisconnected);
     if (ex.switched || this.latestTick === 1) {
-      this._pushLog(`ANCHOR EXIT -> ${ex.id} (${formatLatLon(ex.lat, ex.lon)})`);
+      this._pushLog(`EXIT DETECTED -> ${ex.id} ${ex.asn} (${formatLatLon(ex.lat, ex.lon)})`);
       this.desiredCameraDir = this.physics.activeExit.vec.clone().normalize();
       this.cameraBiasTimer = 2.6;
-    } else if (disconnected.length > 0 && this.latestTick % 4 === 0) {
+    } else if (disconnected.length > 0 && this.latestTick % 3 === 0) {
       const d = disconnected[0];
-      this._pushLog(`REPEL ${d.id} -> ${d.status} (+100% PUSH)`);
-    } else if (stats.topPinches.length > 0 && this.latestTick % 3 === 0) {
+      this._pushLog(`NO LINK ${d.id} -> ${d.status} (REPEL + MIST)`);
+    } else if (stats.topPinches.length > 0 && this.latestTick % 2 === 0) {
       const p = stats.topPinches[0];
       this._pushLog(`PULL ${p.id}->${ex.id} ${p.rtt_ms.toFixed(1)}ms (${p.dist_km}km)`);
     }

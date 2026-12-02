@@ -68,12 +68,16 @@
     <footer class="hud-panel hud-bottom-right">
       <div class="hud-stats">
         <div class="hud-stat">
+          <span class="hud-key">REACHABLE</span>
+          <span class="hud-val" id="hud-reachable">--/19</span>
+        </div>
+        <div class="hud-stat">
           <span class="hud-key">AVG RTT</span>
           <span class="hud-val" id="hud-avg-rtt">-- ms</span>
         </div>
         <div class="hud-stat">
-          <span class="hud-key">PULLED</span>
-          <span class="hud-val" id="hud-pinches">0</span>
+          <span class="hud-key">DETOUR</span>
+          <span class="hud-val" id="hud-detour">--</span>
         </div>
         <div class="hud-stat">
           <span class="hud-key">REPELLED</span>
@@ -85,6 +89,8 @@
         <button class="hud-btn" data-act="m2">[2] WIRE</button>
         <button class="hud-btn" data-act="m3">[3] CHORDS</button>
         <button class="hud-btn active" data-act="m4">[4] EARTH</button>
+        <button class="hud-btn active" data-act="live" id="btn-live-mode">[M] LIVE</button>
+        <button class="hud-btn" data-act="probe">[R] PROBE</button>
         <button class="hud-btn active" data-act="nodes">[T] NODES</button>
         <button class="hud-btn" data-act="next">[N] NEXT</button>
         <button class="hud-btn" data-act="theme">[I] THEME</button>
